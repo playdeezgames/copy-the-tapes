@@ -1,3 +1,4 @@
 /build/
 /odin
 *.bin
+.opengame/

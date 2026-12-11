@@ -85,3 +85,6 @@
   their `copy-the-tapes-` names so saved counts carry over.
 
 - Footer: an opengame.io link to the user's profile (https://opengame.io/@thegrumpygamedev), between itch.io and more games (the user, December 11, 2026).
+- OpenGame releases leave out the footer's links line (itch.io, opengame.io, more games). The user said
+  "lets take out the footer links for opengame releases" (December 11, 2026). `tools/opengame.sh` makes that
+  build; the credits and the AI-agent line stay. Pages keeps the links.
