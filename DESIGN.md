@@ -84,3 +84,4 @@
 - The title card now reads VHS BOOTLEGGER OF SPLORR!! and lists "M: music on/off". The localStorage keys keep
   their `copy-the-tapes-` names so saved counts carry over.
 
+- Footer: an opengame.io link to the user's profile (https://opengame.io/@thegrumpygamedev), between itch.io and more games (the user, December 11, 2026).
