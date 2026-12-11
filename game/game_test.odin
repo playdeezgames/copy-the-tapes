@@ -544,15 +544,31 @@ version_2_save_reads_with_new_supplies :: proc(t: ^testing.T) {
 }
 
 @(test)
+blanks_no_more_than_decks :: proc(t: ^testing.T) {
+	g := playing()
+	go(t, &g, .Blanks)
+	press(&g, .Action)
+	testing.expect_value(t, g.held_n, 1) // one copy deck
+	press(&g, .Action)
+	g.owned += {.Deck_2, .Deck_3, .Deck_4, .Back_Room}
+	press(&g, .Action)
+	testing.expect_value(t, g.held_n, CARRY_MAX) // eight decks, but the hands hold four
+}
+
+@(test)
 carry_several_tapes :: proc(t: ^testing.T) {
 	g := playing()
 	g.owned += {.Deck_2, .Deck_3}
 	go(t, &g, .Blanks)
-	press(&g, .Action) // empty hands take all they can carry
-	testing.expect_value(t, g.held_n, CARRY_MAX)
+	press(&g, .Action) // empty hands take a blank for each copy deck: three
+	testing.expect_value(t, g.held_n, 3)
 	press(&g, .Action) // holding blanks, a press puts one back
-	testing.expect_value(t, g.held_n, CARRY_MAX - 1)
-	testing.expect_value(t, g.blanks, START_BLANKS - (CARRY_MAX - 1))
+	testing.expect_value(t, g.held_n, 2)
+	press(&g, .Action)
+	press(&g, .Action)
+	press(&g, .Action) // all back, then all three again
+	testing.expect_value(t, g.held_n, 3)
+	testing.expect_value(t, g.blanks, START_BLANKS - 3)
 	for d in 0 ..< 3 {
 		go(t, &g, .Copy_Deck, 0, d)
 		press(&g, .Action)

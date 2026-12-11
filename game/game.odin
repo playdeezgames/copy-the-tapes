@@ -319,9 +319,17 @@ V3_SIZE :: int(offset_of(Game, held_n))
 // Tapes stack in the hands; everything else is carried one at a time.
 stacks :: proc(h: Held) -> bool {return h == .Blank || h == .Copy || h == .Wound || h == .Sleeved}
 
+// How many of kind the hands carry at most. Blanks no more than there are copy decks to load (the user,
+// December 11, 2026).
+carry_max :: proc(g: ^Game, kind: Held) -> int {
+	if !stacks(kind) {return 1}
+	if kind == .Blank {return min(CARRY_MAX, deck_count(g) * line_count(g))}
+	return CARRY_MAX
+}
+
 // Whether one more of kind can be picked up.
 can_take :: proc(g: ^Game, kind: Held) -> bool {
-	return g.held == .None || (g.held == kind && stacks(kind) && g.held_n < CARRY_MAX)
+	return g.held == .None || (g.held == kind && g.held_n < carry_max(g, kind))
 }
 
 // Picks up one of kind (the caller has checked can_take).
@@ -656,7 +664,7 @@ supply :: proc(g: ^Game, item: Held, count: ^int, wrong, out: string) {
 	case count^ <= 0:
 		refuse(g, out)
 	case:
-		n := min(count^, CARRY_MAX if stacks(item) else 1)
+		n := min(count^, carry_max(g, item))
 		count^ -= n
 		g.held, g.held_n = item, n
 		play(g, .Pick)

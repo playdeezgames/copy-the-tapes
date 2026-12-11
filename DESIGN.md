@@ -157,6 +157,8 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
 ### Carrying several tapes; the sleeved stack (December 11, 2026; the user's request)
 - Blank tapes, copies, unrewound copies and sleeved copies stack in the hands, one kind at a time, up to 4 (the
   agent's pick: one for each copy deck). Everything else is carried one at a time. The HUD shows the count.
+- Blanks: no more than there are copy decks, across both copiers, so one deck means one blank (the user,
+  December 11, 2026: "it does not make sense to pick up more blank tapes than i have copiers"); still 4 at most.
 - Each press moves one tape, except picking up: at a pile (or the sleeved stack), empty hands take as many as
   they can carry, and holding that kind, each press puts one back (the user's pick, December 11, 2026; the first
   rule, take another while there is room, left the user holding blanks with no way to put them down).
