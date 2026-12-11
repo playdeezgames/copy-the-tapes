@@ -660,11 +660,20 @@ closed_box :: proc(c: V3) {
 	z0, z1 := c.z - BOX_Z / 2, c.z + BOX_Z / 2
 	draw_world_line({c.x, y1 + 0.002, z0}, {c.x, y1 + 0.002, z1}, CARD)
 	if g.box == .Taped {
-		for dx in ([2]f32{-0.025, 0.025}) {
-			x := c.x + dx
-			draw_world_line({x, y1 + 0.003, z0 - 0.002}, {x, y1 + 0.003, z1 + 0.002}, LABEL)
-			draw_world_line({x, y1, z0 - 0.003}, {x, y1 - 0.08, z0 - 0.003}, LABEL)
-			draw_world_line({x, y1, z1 + 0.003}, {x, y1 - 0.08, z1 + 0.003}, LABEL)
+		// A filled strip over the seam, and down each end only where that end faces the camera (lines
+		// through the box read as floating; the user's finding, December 11, 2026).
+		T :: 0.03 // half the tape's width
+		DROP :: 0.08
+		xa, xb := c.x - T, c.x + T
+		strip := [4]V3{{xa, y1 + 0.003, z0 - 0.003}, {xb, y1 + 0.003, z0 - 0.003}, {xb, y1 + 0.003, z1 + 0.003}, {xa, y1 + 0.003, z1 + 0.003}}
+		draw_world_poly(strip[:], 1, LABEL)
+		if cam.pos.z < z0 {
+			e := [4]V3{{xa, y1 + 0.003, z0 - 0.003}, {xb, y1 + 0.003, z0 - 0.003}, {xb, y1 - DROP, z0 - 0.003}, {xa, y1 - DROP, z0 - 0.003}}
+			draw_world_poly(e[:], 1, LABEL)
+		}
+		if cam.pos.z > z1 {
+			e := [4]V3{{xa, y1 + 0.003, z1 + 0.003}, {xb, y1 + 0.003, z1 + 0.003}, {xb, y1 - DROP, z1 + 0.003}, {xa, y1 - DROP, z1 + 0.003}}
+			draw_world_poly(e[:], 1, LABEL)
 		}
 	}
 }
