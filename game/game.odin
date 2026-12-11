@@ -276,7 +276,8 @@ turn :: proc(d: Dir, by: int) -> Dir {
 
 press :: proc(g: ^Game, cmd: Command) {
 	if g.phase == .Title {
-		if cmd == .Action {g.phase = .Play}
+		// Any key, click or button starts, so a first-time player isn't stuck guessing which one.
+		g.phase = .Play
 		return
 	}
 	switch cmd {

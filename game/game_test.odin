@@ -84,10 +84,9 @@ go :: proc(t: ^testing.T, g: ^Game, s: Station) {
 title_then_play :: proc(t: ^testing.T) {
 	g := new_game()
 	testing.expect_value(t, g.phase, Phase.Title)
-	press(&g, .Forward)
-	testing.expect_value(t, g.pz, START_Z)
-	press(&g, .Action)
+	press(&g, .Forward) // any command starts, and is not also a step
 	testing.expect_value(t, g.phase, Phase.Play)
+	testing.expect_value(t, g.pz, START_Z)
 }
 
 @(test)

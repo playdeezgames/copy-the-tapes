@@ -65,3 +65,11 @@
   - Facing the sleeve table or the box table the camera leans in over it (eased, a quarter second): for
     the sleeve forward past the cell centre and looking down 37 degrees, for the taller box a gentler lean.
 
+## OpenGame Jam polish (December 11, 2026)
+
+- The user asked to get the game finished and polished for the OpenGame Jam, which closes December 18, 2026
+  at 11:59 pm PT. The plan is in the vault note.
+- Title card, the jam plan's first step: a goal line ("Fill a box with 16 copies, tape it, put it on the
+  belt.") and a mouse line (click the sides to turn, the top to walk, the bottom to use). Any key, click or
+  button now starts the game, without also counting as a move; before, only the action key did. Provisional.
+
