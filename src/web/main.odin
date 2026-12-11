@@ -107,6 +107,13 @@ back :: proc "c" () -> b32 {
 	return true
 }
 
+// The page asks this so a click on the title's bottom strip opens About instead of starting.
+@(export)
+on_title :: proc "c" () -> b32 {
+	context = ctx
+	return state.phase == .Title && !remote
+}
+
 // QA: advance the game by secs in 60 Hz frames and draw, for a browser that is not running frames.
 @(export)
 qa_advance :: proc "c" (secs: f32) {
@@ -925,8 +932,21 @@ draw_hud :: proc() {
 	g := &state
 	buf: [64]u8
 	tbuf: [16]u8
+	if g.phase == .About {
+		fill_band(30, 146)
+		text(W / 2, 48, "ABOUT", HILITE, 2, true)
+		text(W / 2, 66, "VHS Bootlegger of SPLORR!!", TEXT, 1, true)
+		text(W / 2, 78, "A SPLORR!! game by TheGrumpyGameDev.", TEXT, 1, true)
+		text(W / 2, 94, "Made in Odin by an AI agent (Claude Code)", DIM, 1, true)
+		text(W / 2, 104, "at the author's direction.", DIM, 1, true)
+		text(W / 2, 118, "Font: m5x7 by Daniel Linssen (CC0).", DIM, 1, true)
+		text(W / 2, 128, "Music and sounds made in Web Audio.", DIM, 1, true)
+		text(W / 2, 142, fmt.bprintf(buf[:], "Copies made %d   Boxes shipped %d", g.copies, g.shipped), DIM, 1, true)
+		text(W / 2, 162, "Press Space or click to go back", HILITE, 1, true)
+		return
+	}
 	if g.phase == .Title {
-		fill_band(40, 126)
+		fill_band(40, 140)
 		text(W / 2, 60, "VHS BOOTLEGGER OF SPLORR!!", HILITE, 2, true)
 		text(W / 2, 76, "Copy the master. Rewind. Fold. Sleeve. Box. Belt. Again.", TEXT, 1, true)
 		text(W / 2, 88, "Fill a box with 16 copies, tape it, put it on the belt.", TEXT, 1, true)
@@ -939,8 +959,9 @@ draw_hud :: proc() {
 			text(W / 2, 102, "W/S or Up/Down: walk   Q/E or Left/Right: turn", DIM, 1, true)
 			text(W / 2, 112, "A/D: sidestep   Space: use whatever you face", DIM, 1, true)
 			text(W / 2, 122, "Mouse: click sides to turn, top to walk, bottom to use", DIM, 1, true)
-			text(W / 2, 132, "M: music on/off", DIM, 1, true)
+			text(W / 2, 132, "M: music on/off   I: about", DIM, 1, true)
 			text(W / 2, 154, "Press Space or click to start", HILITE, 1, true)
+			text(W / 2, 170, "About: press I or click here", DIM, 1, true)
 		}
 		if g.shipped > 0 || g.copies > 0 {
 			text(W / 2, 143, fmt.bprintf(buf[:], "Copies made %d   Boxes shipped %d", g.copies, g.shipped), DIM, 1, true)

@@ -30,8 +30,9 @@ tools/build.sh      # --size for shipping
 python3 -m http.server -d build/web 8065
 ```
 
-OpenGame: `tools/opengame.sh` builds `build/opengame/`, which is the Pages build without the footer's links line.
-OpenGame's sandboxed frame can't follow links (the user's call, December 11, 2026). The credits stay.
+OpenGame: `tools/opengame.sh` builds `build/opengame/`, which is the Pages build without the footer. OpenGame's
+sandboxed frame can't follow links, and the credits are on the in-game About screen, I on the title (the user's
+calls, December 11, 2026).
 `opengame.json` points `build` at it. Deploying (`opengame deploy .`) needs the user's yes each time.
 
 The browser pane throttles frames between tool calls; `memory.exports.qa_advance(secs)` steps the game and

@@ -88,3 +88,10 @@
 - OpenGame releases leave out the footer's links line (itch.io, opengame.io, more games). The user said
   "lets take out the footer links for opengame releases" (December 11, 2026). `tools/opengame.sh` makes that
   build; the credits and the AI-agent line stay. Pages keeps the links.
+- About screen (the user: "the other text outside of the game seems like a good candidate for an about
+  screen", December 11, 2026). Open it from the title with I, or by clicking the title's bottom strip
+  ("About: press I or click here"). It shows the title, author, the AI-agent line, the font credit, a Web Audio
+  note and the saved counts; Space, a click or any game key goes back to the title. The remote has no button
+  for it. The OpenGame build (`tools/opengame.sh`) now drops the whole footer; Pages keeps it, because of the
+  back-links rule.
+

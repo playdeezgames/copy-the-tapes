@@ -58,6 +58,7 @@ DIR_DZ := [Dir]int {
 Phase :: enum u8 {
 	Title,
 	Play,
+	About, // credits, opened from the title (the user's idea, December 11, 2026)
 }
 
 Command :: enum u8 {
@@ -68,6 +69,7 @@ Command :: enum u8 {
 	Strafe_Left,
 	Strafe_Right,
 	Action,
+	About, // opens the About screen from the title; nothing in play
 }
 
 // What the player carries; one thing at a time.
@@ -275,10 +277,16 @@ turn :: proc(d: Dir, by: int) -> Dir {
 }
 
 press :: proc(g: ^Game, cmd: Command) {
-	if g.phase == .Title {
-		// Any key, click or button starts, so a first-time player isn't stuck guessing which one.
-		g.phase = .Play
+	switch g.phase {
+	case .Title:
+		// About opens the credits; any other key, click or button starts, so a first-time player isn't
+		// stuck guessing which one.
+		g.phase = .About if cmd == .About else .Play
 		return
+	case .About:
+		g.phase = .Title // anything goes back
+		return
+	case .Play:
 	}
 	switch cmd {
 	case .Forward:
@@ -295,6 +303,7 @@ press :: proc(g: ^Game, cmd: Command) {
 		step_toward(g, turn(g.facing, 1))
 	case .Action:
 		action(g)
+	case .About:
 	}
 }
 

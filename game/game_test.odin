@@ -90,6 +90,19 @@ title_then_play :: proc(t: ^testing.T) {
 }
 
 @(test)
+about_from_title_and_back :: proc(t: ^testing.T) {
+	g := new_game()
+	press(&g, .About)
+	testing.expect_value(t, g.phase, Phase.About)
+	press(&g, .Action) // anything goes back to the title, not into play
+	testing.expect_value(t, g.phase, Phase.Title)
+	press(&g, .Action)
+	testing.expect_value(t, g.phase, Phase.Play)
+	press(&g, .About) // nothing in play
+	testing.expect_value(t, g.phase, Phase.Play)
+}
+
+@(test)
 stations_block_walking :: proc(t: ^testing.T) {
 	g := playing()
 	g.px, g.pz, g.facing = 3, 1, .North

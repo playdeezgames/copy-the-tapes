@@ -234,12 +234,13 @@
 
   // --- Input ----------------------------------------------------------------------------------
   // Commands match `Command` in game/game.odin.
-  const FORWARD = 0, BACK = 1, TURN_LEFT = 2, TURN_RIGHT = 3, STRAFE_LEFT = 4, STRAFE_RIGHT = 5, ACTION = 6;
+  const FORWARD = 0, BACK = 1, TURN_LEFT = 2, TURN_RIGHT = 3, STRAFE_LEFT = 4, STRAFE_RIGHT = 5, ACTION = 6, ABOUT = 7;
   const KEYS = {
     ArrowUp: FORWARD, KeyW: FORWARD, ArrowDown: BACK, KeyS: BACK,
     ArrowLeft: TURN_LEFT, KeyQ: TURN_LEFT, ArrowRight: TURN_RIGHT, KeyE: TURN_RIGHT,
     KeyA: STRAFE_LEFT, KeyD: STRAFE_RIGHT, // the user's layout (December 8, 2026)
     Space: ACTION, Enter: ACTION, NumpadEnter: ACTION,
+    KeyI: ABOUT, // the About screen, from the title
   };
   const send = (cmd) => { if (ex().press) ex().press(cmd); };
   addEventListener("keydown", (e) => {
@@ -255,7 +256,9 @@
     e.preventDefault();
     const r = cv.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-    if (x < 0.25) send(TURN_LEFT);
+    // On the title, the bottom strip (under "Press Space or click to start") opens About.
+    if (ex().on_title && ex().on_title() && y > 0.8) send(ABOUT);
+    else if (x < 0.25) send(TURN_LEFT);
     else if (x > 0.75) send(TURN_RIGHT);
     else send(y < 0.5 ? FORWARD : ACTION);
   });
