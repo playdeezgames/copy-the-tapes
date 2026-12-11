@@ -1,4 +1,4 @@
-// Rules and state for Copy the Tapes. No browser imports: tested natively.
+// Rules and state for VHS Bootlegger of SPLORR!! (repo copy-the-tapes). No browser imports: tested natively.
 package game
 
 import "core:fmt"

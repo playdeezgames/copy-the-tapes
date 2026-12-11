@@ -1,4 +1,6 @@
-# Copy the Tapes
+# VHS Bootlegger of SPLORR!!
+
+(Repo `copy-the-tapes`; the game was called Copy the Tapes until December 11, 2026.)
 
 A copy room, a two-deck VHS copier, a master tape and endless blanks. Rewind the master, copy it onto a
 blank, rewind the copy, fold a sleeve, sleeve the copy, fold a little box, fill it with 16, close it, tape

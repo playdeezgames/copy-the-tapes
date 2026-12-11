@@ -1,4 +1,4 @@
-# Copy the Tapes: design record
+# VHS Bootlegger of SPLORR!!: design record
 
 ## The user's decisions (December 11, 2026)
 
@@ -72,4 +72,15 @@
 - Title card, the jam plan's first step: a goal line ("Fill a box with 16 copies, tape it, put it on the
   belt.") and a mouse line (click the sides to turn, the top to walk, the bottom to use). Any key, click or
   button now starts the game, without also counting as a move; before, only the action key did. Provisional.
+- The user's answers, December 11, 2026:
+  - Title: "VHS Bootlegger of SPLORR!!", replacing the working name.
+  - LICENSE: "None for now".
+  - Depth: "we will be adding things over the next few days to make it an incremental game". The user directs
+    what is added.
+  - Audio: "Simple music loop". Built the same day in `web/index.html`: 8 bars of Am F C G Am F G E at
+    112 bpm, with triangle bass, a quiet square arpeggio, a triangle lead and a noise hat, scheduled ahead in
+    Web Audio. M turns it on and off, and the setting is saved under `copy-the-tapes-music`. The tune and the
+    mix are provisional.
+- The title card now reads VHS BOOTLEGGER OF SPLORR!! and lists "M: music on/off". The localStorage keys keep
+  their `copy-the-tapes-` names so saved counts carry over.
 

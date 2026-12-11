@@ -926,23 +926,24 @@ draw_hud :: proc() {
 	buf: [64]u8
 	tbuf: [16]u8
 	if g.phase == .Title {
-		fill_band(40, 122)
-		text(W / 2, 60, "COPY THE TAPES", HILITE, 2, true)
+		fill_band(40, 126)
+		text(W / 2, 60, "VHS BOOTLEGGER OF SPLORR!!", HILITE, 2, true)
 		text(W / 2, 76, "Copy the master. Rewind. Fold. Sleeve. Box. Belt. Again.", TEXT, 1, true)
 		text(W / 2, 88, "Fill a box with 16 copies, tape it, put it on the belt.", TEXT, 1, true)
 		if remote {
 			text(W / 2, 102, "Up/Down: walk   Left/Right: turn", DIM, 1, true)
 			text(W / 2, 112, "Rewind/Fast-forward: sidestep   Back: quit", DIM, 1, true)
 			text(W / 2, 122, "Select: use whatever you face", DIM, 1, true)
-			text(W / 2, 150, "Press Select to start", HILITE, 1, true)
+			text(W / 2, 154, "Press Select to start", HILITE, 1, true)
 		} else {
 			text(W / 2, 102, "W/S or Up/Down: walk   Q/E or Left/Right: turn", DIM, 1, true)
 			text(W / 2, 112, "A/D: sidestep   Space: use whatever you face", DIM, 1, true)
 			text(W / 2, 122, "Mouse: click sides to turn, top to walk, bottom to use", DIM, 1, true)
-			text(W / 2, 150, "Press Space or click to start", HILITE, 1, true)
+			text(W / 2, 132, "M: music on/off", DIM, 1, true)
+			text(W / 2, 154, "Press Space or click to start", HILITE, 1, true)
 		}
 		if g.shipped > 0 || g.copies > 0 {
-			text(W / 2, 136, fmt.bprintf(buf[:], "Copies made %d   Boxes shipped %d", g.copies, g.shipped), DIM, 1, true)
+			text(W / 2, 143, fmt.bprintf(buf[:], "Copies made %d   Boxes shipped %d", g.copies, g.shipped), DIM, 1, true)
 		}
 		return
 	}

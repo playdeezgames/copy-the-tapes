@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Copy the Tapes</title>
+<title>VHS Bootlegger of SPLORR!!</title>
 <style>
   html, body { margin: 0; height: 100%; background: #050a07; color: #6f9a7a; font: 12px/1.4 monospace; }
   body { display: flex; flex-direction: column; align-items: center; justify-content: center; }
@@ -15,7 +15,7 @@
 <body>
 <canvas id="screen"></canvas>
 <footer>
-  Copy the Tapes, a SPLORR!! game by TheGrumpyGameDev. Font m5x7 by Daniel Linssen (CC0).
+  VHS Bootlegger of SPLORR!!, a SPLORR!! game by TheGrumpyGameDev. Font m5x7 by Daniel Linssen (CC0).
   Made in Odin by an AI agent (Claude Code) at the author's direction.<br>
   <a href="https://thegrumpygamedev.itch.io/">itch.io</a> · <a href="https://playdeezgames.github.io/oeuvre-of-splorr/">more games</a>
 </footer>
@@ -174,6 +174,63 @@
       t += d;
     }
   };
+
+  // --- Music ----------------------------------------------------------------------------------
+  // A short looping tune made in Web Audio (the user picked "Simple music loop", December 11, 2026):
+  // 8 bars of Am F C G Am F G E at 112 bpm, triangle bass in eighths, a quiet square arpeggio in
+  // sixteenths, a lead on quarter notes and a soft noise hat. M turns it on and off (saved).
+  const MUSIC_KEY = "copy-the-tapes-music";
+  let musicOn = true;
+  try { musicOn = localStorage.getItem(MUSIC_KEY) !== "0"; } catch (e) {}
+  const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  const CHORDS = [[57, 60, 64], [53, 57, 60], [48, 52, 55], [55, 59, 62],
+                  [57, 60, 64], [53, 57, 60], [55, 59, 62], [52, 56, 59]];
+  const LEAD = [ // one MIDI note (or 0 for a rest) per quarter, 4 a bar
+    76, 0, 72, 74,  72, 0, 69, 72,  67, 0, 72, 76,  74, 0, 71, 67,
+    76, 0, 72, 74,  77, 76, 74, 72,  71, 0, 74, 71,  68, 0, 71, 0,
+  ];
+  const STEP = 60 / 112 / 4; // one sixteenth
+  let musicGain = null, musicStep = 0, musicNext = 0;
+  const tone = (wave, f, t, d, gain) => {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = wave; o.frequency.value = f;
+    g.gain.setValueAtTime(gain, t);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + d);
+    o.connect(g).connect(musicGain);
+    o.start(t); o.stop(t + d + 0.02);
+  };
+  const hat = (t) => {
+    const n = Math.floor(audio.sampleRate * 0.03);
+    const buf = audio.createBuffer(1, n, audio.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+    const src = audio.createBufferSource(), f = audio.createBiquadFilter(), g = audio.createGain();
+    src.buffer = buf; f.type = "highpass"; f.frequency.value = 7000; g.gain.value = 0.05;
+    src.connect(f).connect(g).connect(musicGain);
+    src.start(t);
+  };
+  const scheduleMusic = () => {
+    if (!audio || !musicOn || document.hidden) return;
+    if (!musicGain) { musicGain = audio.createGain(); musicGain.gain.value = 1; musicGain.connect(audio.destination); }
+    if (musicNext < audio.currentTime) musicNext = audio.currentTime + 0.05;
+    while (musicNext < audio.currentTime + 0.25) {
+      const t = musicNext, s = musicStep % 128, bar = s >> 4, chord = CHORDS[bar];
+      if (s % 2 === 0) tone("triangle", hz(chord[0] - 12 + ((s >> 1) % 2 ? 12 : 0)), t, STEP * 1.8, 0.09);
+      tone("square", hz(chord[s % 3] + 12), t, STEP * 0.8, 0.012);
+      if (s % 4 === 0 && LEAD[s >> 2]) tone("triangle", hz(LEAD[s >> 2]), t, STEP * 3.5, 0.05);
+      if (s % 4 === 2) hat(t);
+      musicStep++; musicNext += STEP;
+    }
+  };
+  setInterval(scheduleMusic, 60);
+  const toggleMusic = () => {
+    musicOn = !musicOn;
+    try { localStorage.setItem(MUSIC_KEY, musicOn ? "1" : "0"); } catch (e) {}
+    if (musicGain) musicGain.gain.value = musicOn ? 1 : 0;
+    if (musicOn) musicNext = 0;
+  };
+  addEventListener("keydown", (e) => {
+    if (e.code === "KeyM" && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggleMusic();
+  });
 
   // --- Input ----------------------------------------------------------------------------------
   // Commands match `Command` in game/game.odin.

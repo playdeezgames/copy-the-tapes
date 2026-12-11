@@ -4,10 +4,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-**Copy the Tapes** (working name) is a browser game: a first-person wireframe 3D copy room, facing only the
+**VHS Bootlegger of SPLORR!!** (the user's title, December 11, 2026; formerly the working name Copy the Tapes, and the repo keeps that name) is a browser game: a first-person wireframe 3D copy room, facing only the
 four cardinal directions (Load the Truck's renderer, look and controls), where the player copies a master VHS
 tape onto blanks, rewinds, folds sleeves and little boxes, packs 16 sleeved copies a box and puts each box on
-a belt, endlessly. Odin compiled to `js_wasm32`. Started December 11, 2026. `DESIGN.md` separates the user's
+a belt, endlessly. Odin compiled to `js_wasm32`. Started December 11, 2026. Being made into an incremental game for the OpenGame Jam (closes December 18, 2026, 11:59 pm PT); the user adds the features. `DESIGN.md` separates the user's
 decisions from provisional choices; record any new rule there with the date.
 
 ## Layout
