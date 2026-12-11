@@ -126,9 +126,45 @@ qa_last_tape :: proc "c" () {
 	draw()
 }
 
+// QA: the player at the sleeve table (which 0) or the box table (1) with it at fold count n (past the
+// folds: folded / open; for the box n = BOX_FOLDS + 1 is closed, + 2 taped), the open box holding
+// copies copies. The fold is shown already finished.
+@(export)
+qa_fold :: proc "c" (which, n, copies: i32) {
+	context = ctx
+	g := &state
+	g.phase = .Play
+	g.held = .None
+	if which == 0 {
+		g.px, g.pz, g.facing = 1, 4, .West
+		if n >= game.SLEEVE_FOLDS {g.sleeve = .Folded} else {g.sleeve, g.sleeve_folds = .Flat, int(n)}
+	} else {
+		g.px, g.pz, g.facing = game.GRID_W - 2, 3, .East
+		g.box_tapes = int(copies)
+		switch {
+		case n < game.BOX_FOLDS:
+			g.box, g.box_folds = .Flat, int(n)
+		case n == game.BOX_FOLDS:
+			g.box = .Open
+		case n == game.BOX_FOLDS + 1:
+			g.box = .Closed
+		case:
+			g.box = .Taped
+		}
+	}
+	sleeve_shown, box_shown = 0, 0
+	for _ in 0 ..< 120 {
+		ease_folds(1.0 / 30)
+		ease_lean(1.0 / 30)
+	}
+	draw()
+}
+
 tick :: proc(dt: f32) {
 	anim += dt
 	game.update(&state, dt)
+	ease_folds(dt)
+	ease_lean(dt)
 	for s in game.take_sounds(&state) {play_sound(i32(s))}
 	if state.copies != saved_copies || state.shipped != saved_shipped {
 		saved_copies, saved_shipped = state.copies, state.shipped
@@ -151,10 +187,41 @@ dir_v :: proc(d: game.Dir) -> V3 {
 	return {f32(game.DIR_DX[d]), 0, f32(game.DIR_DZ[d])}
 }
 
+// Facing a work table the player leans over it: the camera comes forward, drops a little and looks
+// further down, so the folds read at this resolution (the user found the folding jank, December 11,
+// 2026). lean eases between 0 and 1.
+Lean :: struct {
+	back, eye, pitch_deg: f32,
+}
+LEAN_SLEEVE :: Lean{-0.25, 1.35, 37} // over the sleeve table's edge, looking down at the sleeve
+LEAN_BOX :: Lean{0.15, 1.6, 27} // the box stands taller, so a gentler lean keeps all of it in view
+LEAN_SPEED :: 4
+
+lean: f32
+lean_to := LEAN_SLEEVE // the table leaned over last, kept while easing back
+
+ease_lean :: proc(dt: f32) {
+	target: f32 = 0
+	if state.phase == .Play {
+		#partial switch game.faced_station(&state) {
+		case .Sleeve_Table:
+			target, lean_to = 1, LEAN_SLEEVE
+		case .Box_Table:
+			target, lean_to = 1, LEAN_BOX
+		}
+	}
+	if lean < target {lean = min(target, lean + dt * LEAN_SPEED)} else {lean = max(target, lean - dt * LEAN_SPEED)}
+}
+
 make_cam :: proc(g: ^game.Game) -> Cam {
 	f := dir_v(g.facing)
 	r := dir_v(game.turn(g.facing, 1))
-	pos := V3{f32(g.px) + 0.5, EYE, f32(g.pz) + 0.5} - f * BACK
+	k := lean * lean * (3 - 2 * lean) // smoothstep
+	back := BACK + (lean_to.back - BACK) * k
+	eye := EYE + (lean_to.eye - EYE) * k
+	pitch := (f32(PITCH_DEG) + (lean_to.pitch_deg - f32(PITCH_DEG)) * k) * math.PI / 180
+	pitch_cos, pitch_sin = math.cos(pitch), math.sin(pitch)
+	pos := V3{f32(g.px) + 0.5, eye, f32(g.pz) + 0.5} - f * back
 	return {pos, f, r}
 }
 
@@ -263,96 +330,241 @@ tape_on :: proc(c: V3, rgb: u32, labelled: bool) {
 	}
 }
 
-sleeved_on :: proc(c: V3) {
-	box_on(c, SLEEVE_W, SLEEVE_H, SLEEVE_L, 1, CARD)
-	y := c.y + SLEEVE_H + 0.002
-	draw_world_line({c.x, y, c.z - SLEEVE_L * 0.35}, {c.x, y, c.z + SLEEVE_L * 0.35}, TAPE) // the spine label
-}
+// --- Folding ---------------------------------------------------------------------------------
+// Folds are shown as continuous hinge angles that ease toward the state's fold count, a quarter of a
+// second a fold, so each press visibly folds something rather than jumping to the next picture.
 
-// A sleeve being folded: flat, then its walls up, then its top over.
-sleeve_stage_on :: proc(c: V3, folds: int) {
-	if folds == 0 {
-		sheet({c.x, c.y + 0.003, c.z}, SLEEVE_W * 2 + SLEEVE_H * 2, SLEEVE_L, 1, CARD)
-		return
-	}
-	sheet({c.x, c.y + 0.003, c.z}, SLEEVE_W, SLEEVE_L, 0, CARD)
-	x0, x1 := c.x - SLEEVE_W / 2, c.x + SLEEVE_W / 2
-	z0, z1 := c.z - SLEEVE_L / 2, c.z + SLEEVE_L / 2
-	y0, y1 := c.y, c.y + SLEEVE_H
-	for x in ([2]f32{x0, x1}) {
-		q := [4]V3{{x, y0, z0}, {x, y0, z1}, {x, y1, z1}, {x, y1, z0}}
-		draw_world_poly(q[:], 0, CARD)
-	}
-	if folds >= 2 {
-		q := [4]V3{{x0, y1, z0}, {c.x, y1, z0}, {c.x, y1, z1}, {x0, y1, z1}}
-		draw_world_poly(q[:], 0, CARD)
-	} else {
-		// The top panel still lies flat beside it.
-		sheet({x1 + SLEEVE_W / 2, c.y + 0.003, c.z}, SLEEVE_W, SLEEVE_L, 0, CARD)
-	}
-}
+FOLD_SPEED :: 4 // folds a second
+FLAP :: 0.17 // a little box's top flaps
 
-// A little box on the table at c: flat, folding, open (filled with sleeved copies), closed, taped.
-little_box_on :: proc(c: V3) {
+sleeve_shown: f32 // 0 flat .. SLEEVE_FOLDS folded
+box_shown: f32 // 0 flat .. BOX_FOLDS open .. BOX_FOLDS + 1 closed
+
+ease_folds :: proc(dt: f32) {
 	g := &state
-	x0, x1 := c.x - BOX_X / 2, c.x + BOX_X / 2
-	z0, z1 := c.z - BOX_Z / 2, c.z + BOX_Z / 2
-	y0, y1 := c.y, c.y + BOX_Y
+	st: f32 = -1
+	switch g.sleeve {
+	case .Empty:
+	case .Flat:
+		st = f32(g.sleeve_folds)
+	case .Folded, .Sleeved:
+		st = game.SLEEVE_FOLDS
+	}
+	bt: f32 = -1
 	switch g.box {
 	case .Empty:
 	case .Flat:
-		if g.box_folds == 0 {
-			sheet({c.x, c.y + 0.003, c.z}, 0.78, 0.78, 1, CARD)
-			return
-		}
-		sheet({c.x, c.y + 0.003, c.z}, BOX_X, BOX_Z, 0, CARD)
-		for x in ([2]f32{x0, x1}) {
-			q := [4]V3{{x, y0, z0}, {x, y0, z1}, {x, y1, z1}, {x, y1, z0}}
-			draw_world_poly(q[:], 0, CARD)
-		}
-		if g.box_folds >= 2 {
-			for z in ([2]f32{z0, z1}) {
-				q := [4]V3{{x0, y0, z}, {x1, y0, z}, {x1, y1, z}, {x0, y1, z}}
-				draw_world_poly(q[:], 0, CARD)
-			}
-		}
+		bt = f32(g.box_folds)
 	case .Open:
-		open_box(c)
+		bt = game.BOX_FOLDS
 	case .Closed, .Taped:
-		box_on(c, BOX_X, BOX_Y, BOX_Z, 1, CARD)
-		draw_world_line({c.x, y1 + 0.002, z0}, {c.x, y1 + 0.002, z1}, CARD)
-		if g.box == .Taped {
-			for dx in ([2]f32{-0.025, 0.025}) {
-				x := c.x + dx
-				draw_world_line({x, y1 + 0.003, z0 - 0.002}, {x, y1 + 0.003, z1 + 0.002}, LABEL)
-				draw_world_line({x, y1, z0 - 0.003}, {x, y1 - 0.08, z0 - 0.003}, LABEL)
-				draw_world_line({x, y1, z1 + 0.003}, {x, y1 - 0.08, z1 + 0.003}, LABEL)
-			}
+		bt = game.BOX_FOLDS + 1
+	}
+	ease :: proc(shown: ^f32, target, dt: f32) {
+		if target < 0 || target < shown^ - 0.01 {
+			shown^ = max(target, 0) // a new one: no folding backwards
+		} else {
+			shown^ = min(target, shown^ + dt * FOLD_SPEED)
 		}
+	}
+	ease(&sleeve_shown, st, dt)
+	ease(&box_shown, bt, dt)
+}
+
+// Quads collected for one item and drawn far to near.
+Quads :: struct {
+	q:    [24][4]V3,
+	rgb:  [24]u32,
+	n:    int,
+}
+
+add_quad :: proc(qs: ^Quads, a, b, c, d: V3, rgb: u32 = CARD) {
+	if qs.n >= len(qs.q) {return}
+	qs.q[qs.n] = {a, b, c, d}
+	qs.rgb[qs.n] = rgb
+	qs.n += 1
+}
+
+quad_dist :: proc(q: [4]V3) -> f32 {
+	m := (q[0] + q[1] + q[2] + q[3]) / 4 - cam.pos
+	return m.x * m.x + m.y * m.y + m.z * m.z
+}
+
+draw_quads :: proc(qs: ^Quads) {
+	order: [24]int
+	dist: [24]f32
+	for i in 0 ..< qs.n {
+		order[i] = i
+		dist[i] = quad_dist(qs.q[i])
+	}
+	for i in 1 ..< qs.n {
+		k := order[i]
+		j := i - 1
+		for j >= 0 && dist[order[j]] < dist[k] {
+			order[j + 1] = order[j]
+			j -= 1
+		}
+		order[j + 1] = k
+	}
+	for k in 0 ..< qs.n {
+		i := order[k]
+		draw_world_poly(qs.q[i][:], 1, qs.rgb[i])
 	}
 }
 
-// An open box: the bottom, the walls seen from inside, the copies standing in it (2 wide, 8 deep),
-// then the walls seen from outside, then the flaps standing up.
-open_box :: proc(c: V3) {
+rad :: proc(folds: f32) -> f32 {return clamp(folds, 0, 1) * math.PI / 2}
+
+// A VHS sleeve folding from its flat blank: front, spine, back, glue flap side by side across x, the
+// closed end's flap at one short end. Fold 1 lifts the glue flap, fold 2 the spine (carrying the front
+// up with it), fold 3 lays the front over the top and lifts the end flap. f runs 0 to SLEEVE_FOLDS.
+sleeve_on :: proc(c: V3, f: f32, sleeved: bool) {
+	W: f32 = SLEEVE_W
+	H: f32 = SLEEVE_H
+	L: f32 = SLEEVE_L
+	y0 := c.y + 0.003
+	z0, z1 := c.z - L / 2, c.z + L / 2
+	tg, t1, t2 := rad(f), rad(f - 1), rad(f - 2)
+	bx := c.x - W / 2
+	// Cross-section points (x, y), extruded along z.
+	// The table is against the west wall, so -x is away from the player: the glue flap lifts on the near
+	// edge where it is seen, and the spine and front stand up at the back.
+	g0 := [2]f32{bx + W, y0}
+	g1 := g0 + H * [2]f32{math.cos(tg), math.sin(tg)}
+	s0 := [2]f32{bx, y0}
+	s1 := s0 + H * [2]f32{-math.cos(t1), math.sin(t1)}
+	f1 := s1 + W * [2]f32{-math.cos(t1 + t2), math.sin(t1 + t2)}
+	ext :: proc(qs: ^Quads, a, b: [2]f32, z0, z1: f32) {
+		add_quad(qs, {a.x, a.y, z0}, {b.x, b.y, z0}, {b.x, b.y, z1}, {a.x, a.y, z1})
+	}
+	qs: Quads
+	ext(&qs, g0, s0, z0, z1) // back
+	ext(&qs, g0, g1, z0, z1) // glue flap
+	ext(&qs, s0, s1, z0, z1) // spine
+	ext(&qs, s1, f1, z0, z1) // front
+	// The end flap, hinged on the back's end edge.
+	ey, ez := y0 + H * math.sin(t2), z0 - H * math.cos(t2)
+	add_quad(&qs, {bx, y0, z0}, {bx + W, y0, z0}, {bx + W, ey, ez}, {bx, ey, ez})
+	draw_quads(&qs)
+	if sleeved {
+		y := y0 + H + 0.002
+		draw_world_line({c.x, y, c.z - L * 0.35}, {c.x, y, c.z + L * 0.35}, TAPE) // the spine label
+	}
+}
+
+// A little box, from f = 0 (lying flat, knocked down) to BOX_FOLDS (open) to BOX_FOLDS + 1 (closed).
+// Fold 1 stands the flat box up on its edge, fold 2 squares it into a tube (its bottom flaps tucked
+// under), fold 3 opens the top flaps out. Closing folds the end flaps in, then the long flaps over them.
+// Long walls (BOX_Z, along z) stand at the low and high x; end walls (BOX_X) at the low and high z.
+little_box_on :: proc(c: V3) {
 	g := &state
-	x0, x1 := c.x - BOX_X / 2, c.x + BOX_X / 2
-	z0, z1 := c.z - BOX_Z / 2, c.z + BOX_Z / 2
-	y0, y1 := c.y, c.y + BOX_Y
-	sheet({c.x, c.y + 0.002, c.z}, BOX_X, BOX_Z, 1, CARD)
+	if g.box == .Empty {return}
+	f := box_shown
+	top := c.y + 0.003
+	if f >= game.BOX_FOLDS + 1 - 0.001 {
+		closed_box(c)
+		return
+	}
+	qs: Quads
+	if f < 1 {
+		// The knocked-down box: two walls' width along z, wall height plus flap along x, rising about
+		// its edge at x = c.x.
+		psi := rad(f)
+		span: f32 = BOX_Z + BOX_X
+		za, zm, zb := c.z - span / 2, c.z - span / 2 + BOX_Z, c.z + span / 2
+		at :: proc(c: V3, top, psi, h, z: f32) -> V3 {
+			return {c.x + h * math.cos(psi), top + h * math.sin(psi), z}
+		}
+		p := proc(c: V3, top, psi, h0, h1, z0, z1: f32, qs: ^Quads) {
+			add_quad(qs, at(c, top, psi, h0, z0), at(c, top, psi, h0, z1), at(c, top, psi, h1, z1), at(c, top, psi, h1, z0))
+		}
+		p(c, top, psi, 0, BOX_Y, za, zm, &qs)
+		p(c, top, psi, 0, BOX_Y, zm, zb, &qs)
+		p(c, top, psi, BOX_Y, BOX_Y + FLAP, za, zm - 0.006, &qs)
+		p(c, top, psi, BOX_Y, BOX_Y + FLAP, zm + 0.006, zb, &qs)
+		draw_quads(&qs)
+		return
+	}
+	// Standing: a tube squaring from flat (phi 0) to a rectangle (phi 90 degrees).
+	phi := rad(f - 1)
+	d := [2]f32{math.sin(phi), math.cos(phi)} // the end walls' direction in (x, z)
+	ax := c.x - BOX_X * d.x / 2
+	az := c.z - (BOX_Z + BOX_X * d.y) / 2
+	A := [2]f32{ax, az}
+	B := A + {0, BOX_Z}
+	C := B + BOX_X * d
+	D := A + BOX_X * d
+	mid := (A + B + C + D) / 4
+	corners := [4][2]f32{A, B, C, D}
+	// Flap angles out from straight up: opening (fold 3) leans them out; closing brings them in flat.
+	OPEN :: 1.75 // radians: a little past level, resting outward
+	open := rad(f - 2) * (OPEN / (math.PI / 2))
+	close := clamp(f - game.BOX_FOLDS, 0, 1)
 	Wall :: struct {
-		q:       [4]V3,
+		a, b:    [2]f32,
+		long:    bool,
 		outside: bool, // the camera sees its outer face
+		flap:    [4]V3,
+		flap_out: bool, // the flap leans away from the box
 	}
-	walls := [4]Wall {
-		{{{x0, y0, z0}, {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}}, cam.pos.x < x0},
-		{{{x1, y0, z0}, {x1, y0, z1}, {x1, y1, z1}, {x1, y1, z0}}, cam.pos.x > x1},
-		{{{x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z0}}, cam.pos.z < z0},
-		{{{x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1}}, cam.pos.z > z1},
+	walls: [4]Wall
+	for i in 0 ..< 4 {
+		w := &walls[i]
+		w.a, w.b = corners[i], corners[(i + 1) % 4]
+		w.long = i % 2 == 0
+		m := (w.a + w.b) / 2
+		n := m - mid
+		nl := math.sqrt(n.x * n.x + n.y * n.y)
+		if nl > 0.0001 {n /= nl}
+		w.outside = (cam.pos.x - m.x) * n.x + (cam.pos.z - m.y) * n.y > 0
+		// End flaps close in the first half of the closing, long flaps in the second.
+		ang := open
+		if close > 0 {
+			k := clamp(close * 2 - (1 if w.long else 0), 0, 1)
+			ang = OPEN - k * (OPEN + math.PI / 2)
+		}
+		lift: f32 = 0.004 if w.long else 0.002
+		y1 := top + BOX_Y + (lift if close > 0 else 0)
+		fh := [2]f32{n.x * math.sin(ang), n.y * math.sin(ang)} * FLAP
+		fy := FLAP * math.cos(ang)
+		w.flap = {{w.a.x, y1, w.a.y}, {w.b.x, y1, w.b.y}, {w.b.x + fh.x, y1 + fy, w.b.y + fh.y}, {w.a.x + fh.x, y1 + fy, w.a.y + fh.y}}
+		w.flap_out = ang > math.PI / 2 - 0.01
 	}
-	for &w in walls {if !w.outside {draw_world_poly(w.q[:], 1, CARD)}}
-	// Copies stand on their short end: x is the sleeve's width, z its thickness, y its length.
-	sw, st: f32 = (BOX_X - 0.01) / 2, (BOX_Z - 0.01) / 8
+	wall_quad :: proc(w: ^Wall, top: f32) -> [4]V3 {
+		return {{w.a.x, top, w.a.y}, {w.b.x, top, w.b.y}, {w.b.x, top + BOX_Y, w.b.y}, {w.a.x, top + BOX_Y, w.a.y}}
+	}
+	if g.box != .Open && g.box != .Closed && g.box != .Taped {
+		// Still folding: nothing inside, so far to near is enough.
+		if phi > 0.02 {add_quad(&qs, {A.x, top, A.y}, {B.x, top, B.y}, {C.x, top, C.y}, {D.x, top, D.y})}
+		for &w in walls {
+			q := wall_quad(&w, top)
+			add_quad(&qs, q[0], q[1], q[2], q[3])
+			add_quad(&qs, w.flap[0], w.flap[1], w.flap[2], w.flap[3])
+		}
+		draw_quads(&qs)
+		return
+	}
+	// Open or closing, with copies inside: flaps leaning away behind the box first, then the bottom,
+	// the walls seen from inside, the copies, the walls seen from outside, then the remaining flaps
+	// (end flaps under long ones).
+	for &w in walls {if w.flap_out && !w.outside {draw_world_poly(w.flap[:], 1, CARD)}}
+	bottom := [4]V3{{A.x, top, A.y}, {B.x, top, B.y}, {C.x, top, C.y}, {D.x, top, D.y}}
+	draw_world_poly(bottom[:], 1, CARD)
+	for &w in walls {if !w.outside {q := wall_quad(&w, top); draw_world_poly(q[:], 1, CARD)}}
+	box_copies(c, top)
+	for &w in walls {if w.outside {q := wall_quad(&w, top); draw_world_poly(q[:], 1, CARD)}}
+	for &w in walls {if w.flap_out && w.outside {draw_world_poly(w.flap[:], 1, CARD)}}
+	for long in ([2]bool{false, true}) {
+		for &w in walls {if !w.flap_out && w.long == long {draw_world_poly(w.flap[:], 1, CARD)}}
+	}
+}
+
+// The sleeved copies standing in an open box, on their short ends, 2 wide (x) and 8 deep (z).
+box_copies :: proc(c: V3, top: f32) {
+	g := &state
+	x0 := c.x - BOX_X / 2
+	z0 := c.z - BOX_Z / 2
+	sw: f32 = (BOX_X - 0.01) / 2
+	st: f32 = (BOX_Z - 0.01) / 8
 	order: [game.BOX_TAPES]int
 	dist: [game.BOX_TAPES]f32
 	n := g.box_tapes
@@ -375,19 +587,27 @@ open_box :: proc(c: V3) {
 		i := order[k]
 		px := x0 + 0.005 + sw * (f32(i % 2) + 0.5)
 		pz := z0 + 0.005 + st * (f32(i / 2) + 0.5)
-		box_on({px, y0 + 0.003, pz}, sw - 0.008, BOX_Y - 0.02, st - 0.006, 1, CARD)
+		box_on({px, top + 0.002, pz}, sw - 0.008, BOX_Y - 0.02, st - 0.006, 1, CARD)
 	}
-	for &w in walls {if w.outside {draw_world_poly(w.q[:], 1, CARD)}}
-	// Flaps standing up, leaning out.
-	lean: f32 = 0.06
-	fh: f32 = BOX_Y * 0.45
-	flaps := [4][4]V3 {
-		{{x0, y1, z0}, {x0, y1, z1}, {x0 - lean, y1 + fh, z1}, {x0 - lean, y1 + fh, z0}},
-		{{x1, y1, z0}, {x1, y1, z1}, {x1 + lean, y1 + fh, z1}, {x1 + lean, y1 + fh, z0}},
-		{{x0, y1, z0}, {x1, y1, z0}, {x1, y1 + fh, z0 - lean}, {x0, y1 + fh, z0 - lean}},
-		{{x0, y1, z1}, {x1, y1, z1}, {x1, y1 + fh, z1 + lean}, {x0, y1 + fh, z1 + lean}},
+}
+
+// A closed box: the long flaps meet in a seam along the top; taped, a strip runs along the seam and
+// down both ends.
+closed_box :: proc(c: V3) {
+	g := &state
+	top := c.y + 0.003
+	box_on({c.x, top, c.z}, BOX_X, BOX_Y, BOX_Z, 1, CARD)
+	y1 := top + BOX_Y
+	z0, z1 := c.z - BOX_Z / 2, c.z + BOX_Z / 2
+	draw_world_line({c.x, y1 + 0.002, z0}, {c.x, y1 + 0.002, z1}, CARD)
+	if g.box == .Taped {
+		for dx in ([2]f32{-0.025, 0.025}) {
+			x := c.x + dx
+			draw_world_line({x, y1 + 0.003, z0 - 0.002}, {x, y1 + 0.003, z1 + 0.002}, LABEL)
+			draw_world_line({x, y1, z0 - 0.003}, {x, y1 - 0.08, z0 - 0.003}, LABEL)
+			draw_world_line({x, y1, z1 + 0.003}, {x, y1 - 0.08, z1 + 0.003}, LABEL)
+		}
 	}
-	for &f in flaps {draw_world_poly(f[:], 0, CARD)}
 }
 
 // --- Fixtures --------------------------------------------------------------------------------
@@ -625,18 +845,11 @@ draw_cell :: proc(x, z: int) {
 		for i in 0 ..< 6 {sheet({c.x, c.y + 0.004 + f32(i) * 0.012, c.z}, SLEEVE_W * 2 + SLEEVE_H * 2, SLEEVE_L, 1, CARD)}
 	case .Flat_Boxes:
 		c := table(x, z, hi(faced, FURNITURE))
-		for i in 0 ..< 5 {sheet({c.x, c.y + 0.004 + f32(i) * 0.014, c.z}, 0.78, 0.78, 1, CARD)}
+		// Knocked-down boxes: wall height plus flap across, two walls' width along.
+		for i in 0 ..< 5 {sheet({c.x, c.y + 0.004 + f32(i) * 0.014, c.z}, BOX_Y + FLAP, BOX_Z + BOX_X, 1, CARD)}
 	case .Sleeve_Table:
 		c := table(x, z, hi(faced, FURNITURE))
-		switch g.sleeve {
-		case .Empty:
-		case .Flat:
-			sleeve_stage_on(c, g.sleeve_folds)
-		case .Folded:
-			box_on(c, SLEEVE_W, SLEEVE_H, SLEEVE_L, 1, CARD)
-		case .Sleeved:
-			sleeved_on(c)
-		}
+		if g.sleeve != .Empty {sleeve_on(c, sleeve_shown, g.sleeve == .Sleeved)}
 	case .Box_Table:
 		c := table(x, z, hi(faced, FURNITURE))
 		little_box_on(c)

@@ -52,3 +52,16 @@
   into a short dark tunnel with a strip curtain; the riding box is cut at the wall so each half is drawn in
   its own pass. Also fixed then: with the player's back to a wall the camera (0.7 of a cell back) stood
   outside the room and the wall blacked out the view; walls are now drawn only from inside the room.
+- December 11, 2026: "the folding of the sleeves and the folding of the box both look jank". The stages were
+  loose outlines that jumped from one picture to the next, and at 320 by 200 a sleeve on its table was a few
+  pixels tall. Fixed the same day:
+  - Folds are hinged panels whose angles ease a quarter second a press, drawn far to near.
+  - A sleeve folds from a flat blank (front, spine, back, glue flap, an end flap): fold 1 lifts the glue
+    flap on the near edge, fold 2 stands the spine and front up at the back, fold 3 lays the front over the
+    top and lifts the end flap.
+  - A little box comes knocked down (two walls' width by wall height plus top flaps): fold 1 stands it on
+    its edge, fold 2 squares it into a tube with its bottom flaps tucked under, fold 3 opens the top flaps
+    out. Closing folds the end flaps in, then the long flaps over them; the pile of flat boxes matches.
+  - Facing the sleeve table or the box table the camera leans in over it (eased, a quarter second): for
+    the sleeve forward past the cell centre and looking down 37 degrees, for the taller box a gentler lean.
+
