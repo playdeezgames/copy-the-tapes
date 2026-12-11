@@ -1,7 +1,7 @@
 {
   "title": "VHS Bootlegger of SPLORR!!",
   "tagline": "Copy the master. Rewind. Fold. Sleeve. Box. Belt. Again.",
-  "description": "Run a one-person VHS bootleg room in first-person wireframe 3D. Load the master and a blank into the two-deck copier, rewind each tape with its own button, press COPY, and work the room while it runs: fold cardboard sleeves, sleeve the finished copies, fold little boxes, pack sixteen tapes a box, close and tape it, and send it down the belt. Then do it again. Keyboard (W/S walk, Q/E turn, A/D sidestep, Space to use whatever you face, M for music), mouse (click the sides to turn, the top to walk, the bottom to use) or gamepad. Made by TheGrumpyGameDev with an AI agent (Claude Code) writing the code at the author's direction.",
+  "description": "Run a VHS bootleg room in first-person wireframe 3D. Load the master and a blank into the copier, rewind each tape with its own button, press COPY, and work the room while it runs: fold sleeves, sleeve the copies, fold little boxes, pack sixteen tapes a box, tape it and send it down the belt. Boxes fill orders; orders pay. At the order desk buy a faster copier, more copy decks, a rewinder, helpers who take the chores off your hands one by one, and a back room with a second copier, until the shop runs itself. Keyboard (W/S walk, Q/E turn, A/D sidestep, Space to use whatever you face, M for music), mouse (click the sides to turn, the top to walk, the bottom to use) or gamepad. Made by TheGrumpyGameDev with an AI agent (Claude Code) writing the code at the author's direction.",
   "genre": "simulation-management",
   "controls": [
     "keyboard",

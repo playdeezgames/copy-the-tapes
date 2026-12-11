@@ -139,6 +139,8 @@
     { noise: 0.12, filter: 2400, gain: 0.25 },                                       // Fold
     { noise: 0.35, filter: 5000, gain: 0.18 },                                       // Tape
     { wave: "sawtooth", notes: [[55, 0.5]], gain: 0.05 },                            // Belt
+    { wave: "square", notes: [[784, 0.07], [988, 0.07], [1319, 0.18]], gain: 0.05 }, // Paid (an order filled)
+    { wave: "triangle", notes: [[440, 0.05], [660, 0.09]], gain: 0.12 },             // Buy
   ];
   let audio = null;
   const unlock = () => {
@@ -286,6 +288,7 @@
   requestAnimationFrame(pollPad);
 
   const SAVE = ["copy-the-tapes-copies", "copy-the-tapes-shipped"];
+  const SHOP_KEY = "copy-the-tapes-shop";
   odin.runWasm("game.wasm", null, {
     canvas: {
       clear_screen: (rgb) => { ctx.fillStyle = css(rgb); ctx.fillRect(0, 0, W, H); },
@@ -297,6 +300,24 @@
       load_count: (which) => { try { return +(localStorage.getItem(SAVE[which]) || 0) | 0; } catch (e) { return 0; } },
       save_counts: (copies, shipped) => {
         try { localStorage.setItem(SAVE[0], copies); localStorage.setItem(SAVE[1], shipped); } catch (e) {}
+      },
+      // The whole shop: the game's state bytes, base64 in localStorage.
+      save_state: (ptr, n) => {
+        try {
+          const b = new Uint8Array(memory.memory.buffer, ptr, n);
+          let t = "";
+          for (let i = 0; i < n; i++) t += String.fromCharCode(b[i]);
+          localStorage.setItem(SHOP_KEY, btoa(t));
+        } catch (e) {}
+      },
+      load_state: (ptr, n) => {
+        try {
+          const t = atob(localStorage.getItem(SHOP_KEY) || "");
+          if (t.length !== n) return 0;
+          const b = new Uint8Array(memory.memory.buffer, ptr, n);
+          for (let i = 0; i < n; i++) b[i] = t.charCodeAt(i);
+          return n;
+        } catch (e) { return 0; }
       },
       draw_text: (x, y, ptr, len, rgb, scale, centered) => {
         drawBitmapText(x, y, memory.loadString(ptr, len), rgb, scale, centered);

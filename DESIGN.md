@@ -95,3 +95,48 @@
   for it. The OpenGame build (`tools/opengame.sh`) now drops the whole footer; Pages keeps it, because of the
   back-links rule.
 
+
+## Incremental game (December 11, 2026)
+
+The user: "vhs bootlegger needs work to turn it into an incremental game". Answers picked from offered choices:
+
+- Currency: "Orders to fill". Buyers place orders (N boxes of a title); filling one pays out and unlocks the
+  next tier.
+- First upgrades: faster copier, more copy decks, a rewinder machine, hired helpers (all four offered).
+- Automation: "Automate gradually". Upgrades take chores off the player one by one until the shop runs itself.
+- Room: "Room grows". Buying more space knocks out a wall and adds cells for new stations.
+
+The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not approved yet.
+
+### Built (December 11, 2026; the user said "Yes, build it"; numbers provisional)
+
+- **Layout.** The copier moved one cell west to make room for four decks: master's shelf in the north-west
+  corner (reached from the cell south of it), master deck, COPY, copy decks 1 to 4. West wall: blanks, flat
+  sleeves, sleeve table, the order desk. East wall: flat boxes, box table, belt, the rewinder once bought.
+- **Orders.** One at a time. Order k (from 1) wants 1 + (k - 1) / 3 boxes and pays 100 + 50 (k - 1) a box.
+  Every box off the belt counts; a filled order pays, with a chime. Endless, as before.
+- **The order desk.** Pressing opens the catalogue: Up/Down choose, Space buys (or Leave), turning or
+  sidestepping leaves. Locked lines say how many orders unlock them; a level is listed once the one before it
+  is owned.
+- **Catalogue** (price, orders filled to unlock): Faster copier I $60 (0), Second copy deck $90 (0),
+  Rewinder $120 (2), Sleeve folder $150 (2), Faster copier II $200 (2), Third copy deck $300 (4), Box folder
+  $300 (4), Rewinder 2 tapes $250 (4), Packer $500 (6), Faster copier III $600 (6), Fourth copy deck $600 (6),
+  Sleever $900 (8), Rewinder 4 tapes $700 (8), The back room $1200 (8), Copier operator $1500 (10).
+  Copier levels: copy 30, 24, 18, 12 s; rewind 6, 4, 3, 2 s.
+- **Decks.** One COPY records every deck holding a blank. Decks with copies sit it out.
+- **Rewinder.** With room in it, pressing a deck whose copy is at its end takes the copy out unrewound, and
+  the deck is free at once; the rewinder rewinds it and hands back a rewound copy. When it is full, the deck
+  rewinds the copy in place as before.
+- **Helpers** (a hollow lilac figure each, beside its station; one action every 0.75 s; never touch what the
+  player holds): sleeve folder (keeps a folded sleeve on the table), box folder (keeps an open box), packer
+  (closes, tapes and belts a full box), sleever (takes a rewound copy from a deck or the rewinder, sleeves it,
+  puts it in the box), copier operator (clears wound copies to the rewinder or rewinds them, loads blanks,
+  rewinds the master, presses COPY once no deck is empty; works both copiers).
+- **The back room.** The south wall is knocked out and four rows added. A second copier stands on the new
+  south wall facing north, with its own master (it stays in its deck), and a second blanks shelf.
+- **Saving.** The whole shop (the Game struct's bytes) in localStorage under `copy-the-tapes-shop`, every
+  second of play and on the remote's Back; `SAVE_VERSION` guards against an old layout. The title says
+  "continue" when there is a shop to go back to. Back on a remote now returns to the title without resetting.
+- HUD: the box, the order (shipped of wanted, and its pay), cash, the copier's state, what is held.
+- Picked by the agent, to check with the user: one title (no master swapping); nothing happens while the page
+  is closed.

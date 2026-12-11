@@ -21,9 +21,13 @@ foreign canvas {
 	draw_text :: proc(x, y: f32, text: string, rgb: u32, scale: i32, centered: bool) ---
 	// True when the page runs on a TV with only a remote (index.html?remote).
 	remote_mode :: proc() -> b32 ---
-	// Counts kept between visits in localStorage: 0 copies, 1 boxes shipped.
+	// Counts kept between visits in localStorage: 0 copies, 1 boxes shipped (the saves before the shop).
 	load_count :: proc(which: i32) -> i32 ---
 	save_counts :: proc(copies, shipped: i32) ---
+	// The whole shop, kept between visits: the Game struct's bytes. load_state returns how many bytes it
+	// wrote into buf, 0 when there is no save.
+	save_state :: proc(buf: rawptr, n: i32) ---
+	load_state :: proc(buf: rawptr, n: i32) -> i32 ---
 }
 
 W :: 320
@@ -48,6 +52,7 @@ MASTER :: 0xff8a5c
 LABEL :: 0xd8f5dc
 FURNITURE :: 0x3fa866
 HILITE :: 0xffffff
+HELPER :: 0xc8a2ff // hired helpers
 TEXT :: 0xd8f5dc
 DIM :: 0x6f9a7a
 
@@ -77,13 +82,19 @@ pitch_cos, pitch_sin: f32
 remote: bool
 anim: f32 // seconds, for blinking lamps and the belt
 saved_copies, saved_shipped: int
+save_t: f32 // seconds since the shop was last saved
 
 main :: proc() {
 	ctx = context
 	remote = bool(remote_mode())
 	state = game.new_game()
-	state.copies = int(load_count(0))
-	state.shipped = int(load_count(1))
+	if load_state(&state, size_of(game.Game)) == size_of(game.Game) && state.version == game.SAVE_VERSION {
+		game.loaded(&state)
+	} else {
+		state = game.new_game()
+		state.copies = int(load_count(0))
+		state.shipped = int(load_count(1))
+	}
 	saved_copies, saved_shipped = state.copies, state.shipped
 	focal = (W / 2) / math.tan(f32(FOV_DEG) * math.PI / 360)
 	pitch_cos, pitch_sin = math.cos(f32(PITCH_DEG) * math.PI / 180), math.sin(f32(PITCH_DEG) * math.PI / 180)
@@ -101,9 +112,9 @@ press :: proc "c" (cmd: i32) {
 back :: proc "c" () -> b32 {
 	context = ctx
 	if state.phase == .Title {return false}
-	copies, shipped := state.copies, state.shipped
-	state = game.new_game()
-	state.copies, state.shipped = copies, shipped
+	state.shop = false
+	state.phase = .Title // the shop is kept; the title continues it
+	save_shop()
 	return true
 }
 
@@ -177,6 +188,42 @@ tick :: proc(dt: f32) {
 		saved_copies, saved_shipped = state.copies, state.shipped
 		save_counts(i32(state.copies), i32(state.shipped))
 	}
+	save_t += dt
+	if save_t >= 1 && state.phase == .Play {save_shop()}
+}
+
+save_shop :: proc() {
+	save_t = 0
+	save_state(&state, size_of(game.Game))
+}
+
+// QA: cash and orders filled, to try the catalogue without playing up to it.
+@(export)
+qa_cash :: proc "c" (cash, orders: i32) {
+	context = ctx
+	state.cash, state.orders_filled = int(cash), int(orders)
+}
+
+// QA: everything bought, the master in, so the helpers run the shop.
+@(export)
+qa_all :: proc "c" () {
+	context = ctx
+	g := &state
+	g.phase = .Play
+	for u in game.Upgrade {g.owned += {u}}
+	if !g.lines[0].master_in && g.held != .Master {
+		g.master_on_shelf = false
+		g.lines[0].master_in = true
+	}
+	g.lines[1].master_in = true
+}
+
+// QA: a fresh shop, as on a first visit.
+@(export)
+qa_reset :: proc "c" () {
+	context = ctx
+	state = game.new_game()
+	save_shop()
 }
 
 @(export)
@@ -630,58 +677,134 @@ table :: proc(x, z: int, rgb: u32) -> V3 {
 
 FRONT :: 0.75 // the copier's front face, z
 
+// A point on a copier unit's front face: u across the unit as its user sees it, v up, off out from the
+// face. Line 0 stands on the north wall facing south; line 1 on the back room's south wall facing north.
+face_pt :: proc(x, l: int, u, v, off: f32) -> V3 {
+	fx := f32(x)
+	if l == 0 {return {fx + u, v, FRONT + off}}
+	zb := f32(game.line_z(1) + 1)
+	return {fx + 1 - u, v, zb - FRONT - off}
+}
+
 // A rectangle on the copier's front face, from (u0, v0) to (u1, v1): u across the unit, v up.
-panel_rect :: proc(x: int, u0, v0, u1, v1: f32, fill: u32, fill_alpha: f32, rgb: u32) {
-	fx: f32 = f32(x)
-	zf: f32 = FRONT + 0.004
-	q := [4]V3{{fx + u0, v0, zf}, {fx + u1, v0, zf}, {fx + u1, v1, zf}, {fx + u0, v1, zf}}
+panel_rect :: proc(x, l: int, u0, v0, u1, v1: f32, fill: u32, fill_alpha: f32, rgb: u32) {
+	q := [4]V3{face_pt(x, l, u0, v0, 0.004), face_pt(x, l, u1, v0, 0.004), face_pt(x, l, u1, v1, 0.004), face_pt(x, l, u0, v1, 0.004)}
 	fill_world_poly(q[:], fill, fill_alpha, rgb)
+}
+
+face_line :: proc(x, l: int, u0, v0, u1, v1: f32, rgb: u32) {
+	draw_world_line(face_pt(x, l, u0, v0, 0.006), face_pt(x, l, u1, v1, 0.006), rgb)
 }
 
 blink :: proc() -> bool {return int(anim * 3) % 2 == 0}
 
-copier_unit :: proc(x: int, rgb: u32) {
+copier_unit :: proc(x, l: int, rgb: u32) {
 	fx := f32(x)
-	draw_world_box({fx + 0.03, 0, 0.06}, {fx + 0.97, 0.95, FRONT}, 1, rgb)
+	if l == 0 {
+		draw_world_box({fx + 0.03, 0, 0.06}, {fx + 0.97, 0.95, FRONT}, 1, rgb)
+	} else {
+		zb := f32(game.line_z(1) + 1)
+		draw_world_box({fx + 0.03, 0, zb - FRONT}, {fx + 0.97, 0.95, zb - 0.06}, 1, rgb)
+	}
 }
 
 // A deck: the tape slot (showing the tape's end when loaded), a REWIND button with its << mark, and a
 // bar showing how far the tape is wound.
-deck_face :: proc(x: int, loaded: bool, tape_rgb: u32, rewinding, busy: bool, pos: f32) {
-	panel_rect(x, 0.2, 0.62, 0.8, 0.74, BG, 1, MACHINE)
-	if loaded {panel_rect(x, 0.26, 0.645, 0.74, 0.715, tape_rgb, 0.9, tape_rgb)}
+deck_face :: proc(x, l: int, loaded: bool, tape_rgb: u32, rewinding, busy: bool, pos: f32) {
+	panel_rect(x, l, 0.2, 0.62, 0.8, 0.74, BG, 1, MACHINE)
+	if loaded {panel_rect(x, l, 0.26, 0.645, 0.74, 0.715, tape_rgb, 0.9, tape_rgb)}
 	lit := rewinding && blink()
-	panel_rect(x, 0.12, 0.28, 0.32, 0.44, HILITE, 1 if lit else 0, HILITE if lit else MACHINE)
-	fx := f32(x)
-	zf: f32 = FRONT + 0.006
+	panel_rect(x, l, 0.12, 0.28, 0.32, 0.44, HILITE, 1 if lit else 0, HILITE if lit else MACHINE)
 	for off in ([2]f32{0, 0.06}) {
 		u := 0.16 + off
-		draw_world_line({fx + u + 0.05, 0.40, zf}, {fx + u, 0.36, zf}, BG if lit else MACHINE)
-		draw_world_line({fx + u, 0.36, zf}, {fx + u + 0.05, 0.32, zf}, BG if lit else MACHINE)
+		face_line(x, l, u + 0.05, 0.40, u, 0.36, BG if lit else MACHINE)
+		face_line(x, l, u, 0.36, u + 0.05, 0.32, BG if lit else MACHINE)
 	}
-	panel_rect(x, 0.4, 0.32, 0.88, 0.40, BG, 1, MACHINE_DIM if !loaded else MACHINE)
+	panel_rect(x, l, 0.4, 0.32, 0.88, 0.40, BG, 1, MACHINE_DIM if !loaded else MACHINE)
 	if loaded && pos > 0.01 {
 		col: u32 = HILITE if busy else MACHINE
-		panel_rect(x, 0.4, 0.32, 0.4 + 0.48 * pos, 0.40, col, 0.8, col)
+		panel_rect(x, l, 0.4, 0.32, 0.4 + 0.48 * pos, 0.40, col, 0.8, col)
 	}
 }
 
-control_face :: proc(x: int) {
+control_face :: proc(x, l: int) {
 	g := &state
-	copying := g.copying > 0
+	copying := g.lines[l].copying > 0
 	lit := copying && blink()
-	panel_rect(x, 0.3, 0.45, 0.7, 0.72, HILITE, 1 if lit else 0, HILITE if lit else MACHINE)
+	panel_rect(x, l, 0.3, 0.45, 0.7, 0.72, HILITE, 1 if lit else 0, HILITE if lit else MACHINE)
 	// COPY written on the button as two little stacked tape shapes: a plain mark keeps it wireframe.
-	fx := f32(x)
-	zf: f32 = FRONT + 0.006
 	mark: u32 = BG if lit else MACHINE
-	draw_world_line({fx + 0.38, 0.585, zf}, {fx + 0.62, 0.585, zf}, mark)
-	draw_world_line({fx + 0.5, 0.5, zf}, {fx + 0.5, 0.67, zf}, mark)
-	panel_rect(x, 0.12, 0.18, 0.88, 0.27, BG, 1, MACHINE)
+	face_line(x, l, 0.38, 0.585, 0.62, 0.585, mark)
+	face_line(x, l, 0.5, 0.5, 0.5, 0.67, mark)
+	panel_rect(x, l, 0.12, 0.18, 0.88, 0.27, BG, 1, MACHINE)
 	if copying {
-		p := game.master_position(g)
-		panel_rect(x, 0.12, 0.18, 0.12 + 0.76 * p, 0.27, HILITE, 0.8, HILITE)
+		p := game.master_position(g, l)
+		panel_rect(x, l, 0.12, 0.18, 0.12 + 0.76 * p, 0.27, HILITE, 0.8, HILITE)
 	}
+}
+
+// The rewinder against the east wall, facing west: a low machine with a slot window a tape, lit while
+// that tape rewinds; slots not bought yet are drawn dim.
+REW_FRONT :: 0.35 // its front face, back from the cell's west edge
+rewinder_unit :: proc(x, z: int, rgb: u32) {
+	g := &state
+	fx, fz := f32(x), f32(z)
+	xf := fx + REW_FRONT
+	draw_world_box({xf, 0, fz + 0.06}, {fx + 0.94, 0.85, fz + 0.94}, 1, rgb)
+	n := game.rewinder_slots(g)
+	for i in 0 ..< game.MAX_REWIND {
+		// Two rows of two, read left to right by someone facing east (their left is north).
+		u0 := 0.1 + f32(i % 2) * 0.42
+		v0: f32 = 0.6 - f32(i / 2) * 0.24
+		s := &g.rewinder[i]
+		col: u32 = MACHINE if i < n else MACHINE_DIM
+		lit := s.full && s.t > 0 && blink()
+		q := [4]V3{{xf - 0.004, v0, fz + u0}, {xf - 0.004, v0, fz + u0 + 0.36}, {xf - 0.004, v0 + 0.16, fz + u0 + 0.36}, {xf - 0.004, v0 + 0.16, fz + u0}}
+		fill_world_poly(q[:], HILITE if lit else BG, 1, col)
+		if s.full && !lit {
+			t := [4]V3{{xf - 0.006, v0 + 0.03, fz + u0 + 0.04}, {xf - 0.006, v0 + 0.03, fz + u0 + 0.32}, {xf - 0.006, v0 + 0.13, fz + u0 + 0.32}, {xf - 0.006, v0 + 0.13, fz + u0 + 0.04}}
+			fill_world_poly(t[:], TAPE, 0.9, TAPE)
+		}
+	}
+}
+
+// The order desk: a table with the order sheet and a telephone.
+order_desk :: proc(x, z: int, rgb: u32) {
+	c := table(x, z, rgb)
+	sheet({c.x + 0.08, c.y + 0.004, c.z - 0.05}, 0.22, 0.3, 1, LABEL)
+	for i in 0 ..< 4 {
+		y := c.y + 0.006
+		zz := c.z - 0.15 + f32(i) * 0.06
+		draw_world_line({c.x + 0.02, y, zz}, {c.x + 0.14, y, zz}, DIM)
+	}
+	box_on({c.x - 0.15, c.y, c.z + 0.22}, 0.18, 0.08, 0.24, 1, MACHINE) // the phone
+	box_on({c.x - 0.15, c.y + 0.08, c.z + 0.22}, 0.05, 0.05, 0.26, 1, MACHINE) // its handset
+}
+
+// A hired helper: a wireframe figure, hollow so it hides nothing, standing at (x, z) facing d; its
+// arms move while it works.
+helper_figure :: proc(x, z: f32, d: game.Dir, working: bool) {
+	f := dir_v(d)
+	r := dir_v(game.turn(d, 1))
+	p :: proc(x, z: f32, f, r: V3, side, up, fwd: f32) -> V3 {
+		return {x + r.x * side + f.x * fwd, up, z + r.z * side + f.z * fwd}
+	}
+	swing: f32 = 0.08 * math.sin(anim * 8) if working else 0
+	// Legs, body, shoulders.
+	draw_world_line(p(x, z, f, r, -0.08, 0, 0), p(x, z, f, r, 0, 0.75, 0), HELPER)
+	draw_world_line(p(x, z, f, r, 0.08, 0, 0), p(x, z, f, r, 0, 0.75, 0), HELPER)
+	draw_world_line(p(x, z, f, r, 0, 0.75, 0), p(x, z, f, r, 0, 1.3, 0), HELPER)
+	draw_world_line(p(x, z, f, r, -0.14, 1.25, 0), p(x, z, f, r, 0.14, 1.25, 0), HELPER)
+	// Arms reaching forward to the work.
+	draw_world_line(p(x, z, f, r, -0.14, 1.25, 0), p(x, z, f, r, -0.1, 0.9 + swing, 0.25), HELPER)
+	draw_world_line(p(x, z, f, r, 0.14, 1.25, 0), p(x, z, f, r, 0.1, 0.9 - swing, 0.25), HELPER)
+	// The head, a little box.
+	h := p(x, z, f, r, 0, 1.32, 0)
+	corners: [8]V3
+	for i in 0 ..< 8 {
+		corners[i] = to_cam({h.x + (0.09 if i & 1 != 0 else -0.09), h.y + (0.2 if i & 2 != 0 else 0), h.z + (0.09 if i & 4 != 0 else -0.09)})
+	}
+	draw_cam_box(corners, 0, HELPER, false)
 }
 
 // The belt: a framed conveyor on legs that runs out through a hole in the east wall, just big enough
@@ -767,10 +890,11 @@ Cell :: struct {
 }
 
 draw_floor :: proc() {
+	d := game.depth(&state)
 	for x in 0 ..= game.GRID_W {
-		draw_world_line({f32(x), 0, 0}, {f32(x), 0, f32(game.GRID_D)}, FLOOR_LINE)
+		draw_world_line({f32(x), 0, 0}, {f32(x), 0, f32(d)}, FLOOR_LINE)
 	}
-	for z in 0 ..= game.GRID_D {
+	for z in 0 ..= d {
 		draw_world_line({0, 0, f32(z)}, {f32(game.GRID_W), 0, f32(z)}, FLOOR_LINE)
 	}
 }
@@ -807,9 +931,10 @@ draw_wall :: proc(x, z: int, d: game.Dir, y0, y1: f32, rgb: u32) {
 
 draw_cell :: proc(x, z: int) {
 	g := &state
-	st := game.station_at(x, z)
+	sp := game.spot_at(g, x, z)
+	st := sp.st
 	for d in game.Dir {
-		if game.in_room(x + game.DIR_DX[d], z + game.DIR_DZ[d]) {continue}
+		if game.in_room(g, x + game.DIR_DX[d], z + game.DIR_DZ[d]) {continue}
 		if st == .Belt && d == .East {
 			// The wall around the belt's hole: below, above, and either side of it.
 			fx, fz := f32(x + 1), f32(z)
@@ -832,18 +957,21 @@ draw_cell :: proc(x, z: int) {
 	hi :: proc(faced: bool, rgb: u32) -> u32 {return HILITE if faced else rgb}
 	switch st {
 	case .None:
+		draw_helpers(x, z)
 	case .Master_Shelf:
 		c := table(x, z, hi(faced, FURNITURE))
 		if g.master_on_shelf {tape_on(c, MASTER, true)}
 	case .Master_Deck:
-		copier_unit(x, hi(faced, MACHINE))
-		deck_face(x, g.master_in_deck, MASTER, g.master_rewind > 0, g.copying > 0 || g.master_rewind > 0, game.master_position(g))
+		ln := &g.lines[sp.line]
+		copier_unit(x, sp.line, hi(faced, MACHINE))
+		deck_face(x, sp.line, ln.master_in, MASTER, ln.master_rewind > 0, ln.copying > 0 || ln.master_rewind > 0, game.master_position(g, sp.line))
 	case .Copy_Button:
-		copier_unit(x, hi(faced, MACHINE))
-		control_face(x)
+		copier_unit(x, sp.line, hi(faced, MACHINE))
+		control_face(x, sp.line)
 	case .Copy_Deck:
-		copier_unit(x, hi(faced, MACHINE))
-		deck_face(x, g.copy_deck != .Empty, TAPE, g.copy_rewind > 0, g.copying > 0 || g.copy_rewind > 0, game.copy_position(g))
+		dk := &g.lines[sp.line].decks[sp.deck]
+		copier_unit(x, sp.line, hi(faced, MACHINE))
+		deck_face(x, sp.line, dk.tape != .Empty, TAPE, dk.rewind > 0, dk.recording || dk.rewind > 0, game.deck_position(g, sp.line, sp.deck))
 	case .Blanks:
 		c := table(x, z, hi(faced, FURNITURE))
 		for i in 0 ..< 5 {tape_on({c.x, c.y + f32(i) * (TAPE_H + 0.004), c.z}, TAPE, false)}
@@ -862,6 +990,31 @@ draw_cell :: proc(x, z: int) {
 		little_box_on(c)
 	case .Belt:
 		draw_belt_cell(x, hi(faced, MACHINE))
+	case .Order_Desk:
+		order_desk(x, z, hi(faced, FURNITURE))
+	case .Rewinder:
+		rewinder_unit(x, z, hi(faced, MACHINE))
+	}
+}
+
+// Helpers stand in the open cells beside their stations, off the cell's middle where the player stands.
+draw_helpers :: proc(x, z: int) {
+	g := &state
+	fx, fz := f32(x), f32(z)
+	if x == 1 && z == 4 {
+		if game.has(g, .Sleeve_Folder) {helper_figure(fx + 0.25, fz + 0.12, .West, g.sleeve == .Flat)}
+		if game.has(g, .Sleever) {helper_figure(fx + 0.25, fz + 0.88, .West, g.sleeve == .Folded || g.sleeve == .Sleeved)}
+	}
+	if x == game.GRID_W - 2 && z == 3 {
+		if game.has(g, .Box_Folder) {helper_figure(fx + 0.75, fz + 0.12, .East, g.box == .Flat)}
+		if game.has(g, .Packer) {helper_figure(fx + 0.75, fz + 0.88, .East, g.box == .Closed || g.box == .Taped)}
+	}
+	if game.has(g, .Operator) && x == 0 {
+		for l in 0 ..< game.line_count(g) {
+			lz := game.line_z(l)
+			if l == 0 && z == 1 {helper_figure(fx + 0.85, fz + 0.3, .North, g.lines[l].copying == 0)}
+			if l == 1 && z == lz {helper_figure(fx + 0.5, fz + 0.5, .East, g.lines[l].copying == 0)}
+		}
 	}
 }
 
@@ -869,9 +1022,9 @@ draw_scene :: proc() {
 	cam = make_cam(&state)
 	draw_outside()
 	draw_floor()
-	cells: [game.GRID_W * game.GRID_D]Cell
+	cells: [game.GRID_W * game.MAX_D]Cell
 	count := 0
-	for z in 0 ..< game.GRID_D {
+	for z in 0 ..< game.depth(&state) {
 		for x in 0 ..< game.GRID_W {
 			dx := f32(x) + 0.5 - cam.pos.x
 			dz := f32(z) + 0.5 - cam.pos.z
@@ -904,7 +1057,7 @@ draw_held :: proc() {
 	case .None:
 	case .Master:
 		cb({-0.16, -0.5, 0.75}, {0.16, -0.46, 0.93}, MASTER)
-	case .Blank, .Copy:
+	case .Blank, .Copy, .Wound:
 		cb({-0.16, -0.5, 0.75}, {0.16, -0.46, 0.93}, TAPE)
 	case .Flat_Sleeve:
 		cb({-0.28, -0.5, 0.75}, {0.28, -0.497, 0.95}, CARD)
@@ -923,15 +1076,9 @@ text :: proc(x, y: f32, s: string, rgb: u32 = TEXT, scale: i32 = 1, centered := 
 	draw_text(x, y, s, rgb, scale, centered)
 }
 
-clock :: proc(buf: []u8, secs: f32) -> string {
-	s := int(secs)
-	return fmt.bprintf(buf, "%d:%02d", s / 60, s % 60)
-}
-
 draw_hud :: proc() {
 	g := &state
 	buf: [64]u8
-	tbuf: [16]u8
 	if g.phase == .About {
 		fill_band(30, 146)
 		text(W / 2, 48, "ABOUT", HILITE, 2, true)
@@ -949,7 +1096,7 @@ draw_hud :: proc() {
 		fill_band(40, 140)
 		text(W / 2, 60, "VHS BOOTLEGGER OF SPLORR!!", HILITE, 2, true)
 		text(W / 2, 76, "Copy the master. Rewind. Fold. Sleeve. Box. Belt. Again.", TEXT, 1, true)
-		text(W / 2, 88, "Fill a box with 16 copies, tape it, put it on the belt.", TEXT, 1, true)
+		text(W / 2, 88, "Fill orders by the box. Buy upgrades at the order desk.", TEXT, 1, true)
 		if remote {
 			text(W / 2, 102, "Up/Down: walk   Left/Right: turn", DIM, 1, true)
 			text(W / 2, 112, "Rewind/Fast-forward: sidestep   Back: quit", DIM, 1, true)
@@ -960,7 +1107,7 @@ draw_hud :: proc() {
 			text(W / 2, 112, "A/D: sidestep   Space: use whatever you face", DIM, 1, true)
 			text(W / 2, 122, "Mouse: click sides to turn, top to walk, bottom to use", DIM, 1, true)
 			text(W / 2, 132, "M: music on/off   I: about", DIM, 1, true)
-			text(W / 2, 154, "Press Space or click to start", HILITE, 1, true)
+			text(W / 2, 154, "Press Space or click to continue" if g.time > 0 || g.cash > 0 || g.owned != {} else "Press Space or click to start", HILITE, 1, true)
 			text(W / 2, 170, "About: press I or click here", DIM, 1, true)
 		}
 		if g.shipped > 0 || g.copies > 0 {
@@ -976,21 +1123,81 @@ draw_hud :: proc() {
 		box = "BOX flat"
 	}
 	text(4, 10, box)
-	sbuf: [32]u8
-	text(W / 2, 10, fmt.bprintf(sbuf[:], "SHIPPED %d", g.shipped), TEXT, 1, true)
-	text(W - 32, 10, clock(tbuf[:], g.time))
+	sbuf: [48]u8
+	text(W / 2, 10, fmt.bprintf(sbuf[:], "ORDER %d/%d  $%d", g.order_shipped, game.order_boxes(g), game.order_pay(g)), TEXT, 1, true)
+	mbuf: [16]u8
+	cash := fmt.bprintf(mbuf[:], "$%d", g.cash)
+	text(W - 4 - f32(len(cash)) * 5, 10, cash, HILITE)
 	cbuf: [32]u8
 	copier := "COPIER idle"
-	if g.copying > 0 {copier = fmt.bprintf(cbuf[:], "COPYING %ds", int(g.copying + 0.99))}
-	text(4, 20, copier, HILITE if g.copying > 0 else DIM)
+	busy := false
+	for l in 0 ..< game.line_count(g) {
+		if c := g.lines[l].copying; c > 0 {
+			copier = fmt.bprintf(cbuf[:], "COPYING %ds", int(c + 0.99))
+			busy = true
+			break
+		}
+	}
+	text(4, 20, copier, HILITE if busy else DIM)
 	hbuf: [32]u8
 	if g.held != .None {text(W - 4 - 5 * 18, 20, fmt.bprintf(hbuf[:], "HOLDING %s", game.HELD_NAMES[g.held]), DIM)}
 	draw_held()
+	if g.shop {
+		draw_shop()
+		return
+	}
 	if g.message != "" {
 		text(W / 2, H - 6, g.message, HILITE, 1, true)
 	} else {
 		d := game.describe(g)
 		if d != "" {text(W / 2, H - 6, d, DIM, 1, true)}
+	}
+}
+
+// The catalogue at the order desk: the order, the cash, then what can be bought, one line each.
+SHOP_ROWS :: 9
+draw_shop :: proc() {
+	g := &state
+	buf: [96]u8
+	fill_band(26, 168)
+	text(W / 2, 38, "ORDER DESK", HILITE, 1, true)
+	text(W / 2, 50, fmt.bprintf(buf[:], "Order %d: %d of %d boxes shipped, pays $%d", g.orders_filled + 1, g.order_shipped, game.order_boxes(g), game.order_pay(g)), TEXT, 1, true)
+	text(W / 2, 60, fmt.bprintf(buf[:], "Cash $%d   Orders filled %d", g.cash, g.orders_filled), TEXT, 1, true)
+	items: [len(game.Upgrade)]game.Upgrade
+	n := game.shop_items(g, items[:])
+	first := clamp(g.shop_sel - SHOP_ROWS / 2, 0, max(0, n + 1 - SHOP_ROWS))
+	y: f32 = 76
+	for i in first ..< min(n + 1, first + SHOP_ROWS) {
+		sel := i == g.shop_sel
+		if i == n {
+			text(W / 2, y, "> Leave <" if sel else "Leave", HILITE if sel else DIM, 1, true)
+			break
+		}
+		u := items[i]
+		e := game.CATALOGUE[u]
+		col: u32 = TEXT
+		pbuf: [32]u8
+		price := fmt.bprintf(pbuf[:], "$%d", e.price)
+		switch {
+		case !game.unlocked(g, u):
+			col = DIM
+			price = fmt.bprintf(pbuf[:], "after %d orders", e.orders)
+		case g.cash < e.price:
+			col = DIM
+		}
+		if sel {
+			col = HILITE
+			text(14, y, ">", HILITE)
+		}
+		text(22, y, e.name, col)
+		text(W - 14 - f32(len(price)) * 5, y, price, col)
+		y += 10
+	}
+	if g.shop_sel < n {text(W / 2, 176, game.CATALOGUE[items[g.shop_sel]].blurb, DIM, 1, true)}
+	if g.message != "" {
+		text(W / 2, 188, g.message, HILITE, 1, true)
+	} else {
+		text(W / 2, 188, "Up/Down: choose   Space: buy   Turn: leave", DIM, 1, true)
 	}
 }
 

@@ -4,15 +4,17 @@ package game
 import "core:fmt"
 
 // The copy room is a grid of cells seen from above; x runs east, z runs south. Stations (the copier's
-// three units, shelves, tables, the belt) stand in cells along the walls and block walking. The player
-// faces a station and presses the action button; what it does depends on what is in their hands.
+// units, shelves, tables, the belt, the order desk) stand in cells along the walls and block walking. The
+// player faces a station and presses the action button; what it does depends on what is in their hands.
 GRID_W :: 7
-GRID_D :: 6
+GRID_D :: 6 // the front room
+BACK_D :: 4 // rows the back room adds when its wall is knocked out
+MAX_D :: GRID_D + BACK_D
 
 START_X :: 3
 START_Z :: 3
 
-// Provisional timings (December 11, 2026).
+// Provisional timings (December 11, 2026). The copier upgrades shorten copy and rewind.
 COPY_SECONDS :: 30
 REWIND_SECONDS :: 6
 BELT_SECONDS :: 3
@@ -20,6 +22,12 @@ BELT_SECONDS :: 3
 SLEEVE_FOLDS :: 3 // presses to fold a flat sleeve
 BOX_FOLDS :: 3 // presses to fold a flat little box
 BOX_TAPES :: 16 // 1 high, 2 wide, 8 deep (the user, December 11, 2026)
+
+MAX_DECKS :: 4 // copy decks a copier line can have
+LINES :: 2 // the front copier and, with the back room, a second one
+MAX_REWIND :: 4 // rewinder slots at most
+
+HELPER_STEP :: 0.75 // seconds a helper takes for one action
 
 Station :: enum u8 {
 	None,
@@ -33,6 +41,15 @@ Station :: enum u8 {
 	Flat_Boxes,
 	Box_Table,
 	Belt,
+	Order_Desk, // orders and the catalogue (incremental, December 11, 2026)
+	Rewinder,
+}
+
+// A station in a cell, with the copier line and deck it belongs to where that matters.
+Spot :: struct {
+	st:   Station,
+	line: int,
+	deck: int,
 }
 
 Dir :: enum u8 {
@@ -77,11 +94,12 @@ Held :: enum u8 {
 	None,
 	Master,
 	Blank,
-	Copy, // a recorded copy, always rewound (an unrewound copy cannot leave the deck)
+	Copy, // a recorded copy, rewound
 	Flat_Sleeve,
 	Sleeved, // a copy in its sleeve
 	Flat_Box,
 	Full_Box, // 16 tapes, flaps closed, taped
+	Wound, // a copy at its end, taken out for the rewinder
 }
 
 Deck_Tape :: enum u8 {
@@ -118,22 +136,109 @@ Sound :: enum u8 {
 	Fold,
 	Tape,
 	Belt,
+	Paid, // an order filled
+	Buy, // something bought from the catalogue
 }
 
+Deck :: struct {
+	tape:      Deck_Tape,
+	at_end:    bool,
+	rewind:    f32, // seconds left; > 0 while rewinding
+	recording: bool, // taking part in the copy that is running
+}
+
+// One copier: a master deck, a COPY button and up to MAX_DECKS copy decks.
+Line :: struct {
+	master_in:     bool,
+	master_at_end: bool,
+	master_rewind: f32,
+	copying:       f32, // seconds left; > 0 while copying
+	copy_len:      f32, // how long the running copy takes in all
+	decks:         [MAX_DECKS]Deck,
+}
+
+Rewind_Slot :: struct {
+	full: bool,
+	t:    f32, // seconds left; 0 when the tape in it is rewound
+}
+
+// What the catalogue at the order desk sells (the user's picks, December 11, 2026: faster copier, more
+// copy decks, a rewinder, helpers, a bigger room). Order here is the order they are listed in.
+Upgrade :: enum u8 {
+	Copier_1,
+	Deck_2,
+	Rewinder_1,
+	Sleeve_Folder,
+	Copier_2,
+	Deck_3,
+	Box_Folder,
+	Rewinder_2,
+	Packer,
+	Copier_3,
+	Deck_4,
+	Sleever,
+	Rewinder_4,
+	Back_Room,
+	Operator,
+}
+
+Catalogue_Entry :: struct {
+	name:     string,
+	blurb:    string,
+	price:    int,
+	orders:   int, // orders filled before it can be bought
+	prev:     Upgrade, // must be owned first, when has_prev
+	has_prev: bool,
+}
+
+// Provisional prices and unlocks (December 11, 2026); a tier opens every two orders.
+CATALOGUE := [Upgrade]Catalogue_Entry {
+	.Copier_1      = {"Faster copier I", "Copy 24 s, rewind 4 s.", 60, 0, {}, false},
+	.Deck_2        = {"Second copy deck", "One COPY records two tapes.", 90, 0, {}, false},
+	.Rewinder_1    = {"Rewinder", "Rewinds a copy off the deck.", 120, 2, {}, false},
+	.Sleeve_Folder = {"Sleeve folder", "A helper folds the sleeves.", 150, 2, {}, false},
+	.Copier_2      = {"Faster copier II", "Copy 18 s, rewind 3 s.", 200, 2, .Copier_1, true},
+	.Deck_3        = {"Third copy deck", "One COPY records three.", 300, 4, .Deck_2, true},
+	.Box_Folder    = {"Box folder", "A helper folds the boxes.", 300, 4, {}, false},
+	.Rewinder_2    = {"Rewinder, 2 tapes", "Rewinds two at once.", 250, 4, .Rewinder_1, true},
+	.Packer        = {"Packer", "Closes, tapes and belts full boxes.", 500, 6, {}, false},
+	.Copier_3      = {"Faster copier III", "Copy 12 s, rewind 2 s.", 600, 6, .Copier_2, true},
+	.Deck_4        = {"Fourth copy deck", "One COPY records four.", 600, 6, .Deck_3, true},
+	.Sleever       = {"Sleever", "Sleeves rewound copies into the box.", 900, 8, .Sleeve_Folder, true},
+	.Rewinder_4    = {"Rewinder, 4 tapes", "Rewinds four at once.", 700, 8, .Rewinder_2, true},
+	.Back_Room     = {"The back room", "Knock out the south wall: a 2nd copier.", 1200, 8, {}, false},
+	.Operator      = {"Copier operator", "A helper runs the copiers.", 1500, 10, {}, false},
+}
+
+Helper :: enum u8 {
+	Sleeve_Folder,
+	Box_Folder,
+	Packer,
+	Sleever,
+	Operator,
+}
+
+HELPER_UPGRADE := [Helper]Upgrade {
+	.Sleeve_Folder = .Sleeve_Folder,
+	.Box_Folder    = .Box_Folder,
+	.Packer        = .Packer,
+	.Sleever       = .Sleever,
+	.Operator      = .Operator,
+}
+
+// SAVE_VERSION changes whenever Game's layout does, so an old save is not read into a new layout.
+SAVE_VERSION :: 2
+
 Game :: struct {
+	version:         int,
 	px, pz:          int,
 	facing:          Dir,
 	held:            Held,
 	phase:           Phase,
-	// The copier.
+	// The copiers. lines[1] stands in the back room.
 	master_on_shelf: bool,
-	master_in_deck:  bool,
-	master_at_end:   bool,
-	master_rewind:   f32, // seconds left; > 0 while rewinding
-	copy_deck:       Deck_Tape,
-	copy_at_end:     bool,
-	copy_rewind:     f32,
-	copying:         f32, // seconds left; > 0 while copying
+	lines:           [LINES]Line,
+	rewinder:        [MAX_REWIND]Rewind_Slot,
 	// The tables and the belt.
 	sleeve:          Sleeve_State,
 	sleeve_folds:    int,
@@ -141,7 +246,15 @@ Game :: struct {
 	box_folds:       int,
 	box_tapes:       int,
 	belt:            f32, // seconds left; > 0 while a box rides out
-	// Counts. copies and shipped are kept between visits by the web layer.
+	// The business.
+	cash:            int,
+	orders_filled:   int,
+	order_shipped:   int, // boxes shipped toward the current order
+	owned:           bit_set[Upgrade],
+	helper_t:        [Helper]f32,
+	shop:            bool, // the catalogue is open
+	shop_sel:        int,
+	// Counts, kept between visits.
 	copies:          int,
 	shipped:         int,
 	time:            f32,
@@ -153,52 +266,129 @@ Game :: struct {
 	sound_count:     int,
 }
 
-station_at :: proc(x, z: int) -> Station {
+has :: proc(g: ^Game, u: Upgrade) -> bool {return u in g.owned}
+
+depth :: proc(g: ^Game) -> int {return MAX_D if has(g, .Back_Room) else GRID_D}
+
+line_count :: proc(g: ^Game) -> int {return 2 if has(g, .Back_Room) else 1}
+
+deck_count :: proc(g: ^Game) -> int {
 	switch {
-	case z == 0 && x == 1:
-		return .Master_Shelf
-	case z == 0 && x == 2:
-		return .Master_Deck
-	case z == 0 && x == 3:
-		return .Copy_Button
-	case z == 0 && x == 4:
-		return .Copy_Deck
-	case x == 0 && z == 1:
-		return .Blanks
-	case x == 0 && z == 3:
-		return .Sleeves
-	case x == 0 && z == 4:
-		return .Sleeve_Table
-	case x == GRID_W - 1 && z == 1:
-		return .Flat_Boxes
-	case x == GRID_W - 1 && z == 3:
-		return .Box_Table
-	case x == GRID_W - 1 && z == 4:
-		return .Belt
+	case has(g, .Deck_4):
+		return 4
+	case has(g, .Deck_3):
+		return 3
+	case has(g, .Deck_2):
+		return 2
 	}
-	return .None
+	return 1
 }
 
-in_room :: proc(x, z: int) -> bool {return x >= 0 && x < GRID_W && z >= 0 && z < GRID_D}
+rewinder_slots :: proc(g: ^Game) -> int {
+	switch {
+	case has(g, .Rewinder_4):
+		return 4
+	case has(g, .Rewinder_2):
+		return 2
+	case has(g, .Rewinder_1):
+		return 1
+	}
+	return 0
+}
 
-walkable :: proc(x, z: int) -> bool {return in_room(x, z) && station_at(x, z) == .None}
+copy_seconds :: proc(g: ^Game) -> f32 {
+	switch {
+	case has(g, .Copier_3):
+		return 12
+	case has(g, .Copier_2):
+		return 18
+	case has(g, .Copier_1):
+		return 24
+	}
+	return COPY_SECONDS
+}
+
+rewind_seconds :: proc(g: ^Game) -> f32 {
+	switch {
+	case has(g, .Copier_3):
+		return 2
+	case has(g, .Copier_2):
+		return 3
+	case has(g, .Copier_1):
+		return 4
+	}
+	return REWIND_SECONDS
+}
+
+// Orders, provisional (December 11, 2026): the k-th order (from 1) wants 1 + (k - 1) / 3 boxes at
+// 100 + 50 (k - 1) a box.
+order_boxes :: proc(g: ^Game) -> int {return 1 + g.orders_filled / 3}
+order_pay :: proc(g: ^Game) -> int {return order_boxes(g) * (100 + 50 * g.orders_filled)}
+
+// The copier's row for a line: the front room's north wall, or the back room's south wall.
+line_z :: proc(line: int) -> int {return 0 if line == 0 else MAX_D - 1}
+
+spot_at :: proc(g: ^Game, x, z: int) -> Spot {
+	for l in 0 ..< line_count(g) {
+		if z != line_z(l) {continue}
+		switch {
+		case x == 1:
+			return {.Master_Deck, l, 0}
+		case x == 2:
+			return {.Copy_Button, l, 0}
+		case x >= 3 && x - 3 < deck_count(g):
+			return {.Copy_Deck, l, x - 3}
+		}
+	}
+	switch {
+	case z == 0 && x == 0:
+		return {st = .Master_Shelf}
+	case x == 0 && z == 2:
+		return {st = .Blanks}
+	case x == 0 && z == 3:
+		return {st = .Sleeves}
+	case x == 0 && z == 4:
+		return {st = .Sleeve_Table}
+	case x == 0 && z == 5:
+		return {st = .Order_Desk}
+	case x == GRID_W - 1 && z == 2:
+		return {st = .Flat_Boxes}
+	case x == GRID_W - 1 && z == 3:
+		return {st = .Box_Table}
+	case x == GRID_W - 1 && z == 4:
+		return {st = .Belt}
+	case x == GRID_W - 1 && z == 5 && has(g, .Rewinder_1):
+		return {st = .Rewinder}
+	case x == 0 && z == MAX_D - 2 && has(g, .Back_Room):
+		return {st = .Blanks} // a second shelf of blanks by the back copier
+	}
+	return {}
+}
+
+station_at :: proc(g: ^Game, x, z: int) -> Station {return spot_at(g, x, z).st}
+
+in_room :: proc(g: ^Game, x, z: int) -> bool {return x >= 0 && x < GRID_W && z >= 0 && z < depth(g)}
+
+walkable :: proc(g: ^Game, x, z: int) -> bool {return in_room(g, x, z) && station_at(g, x, z) == .None}
 
 new_game :: proc() -> Game {
 	g: Game
+	g.version = SAVE_VERSION
 	reset_room(&g)
 	g.phase = .Title
 	return g
 }
 
-// A fresh shift: the master on its shelf, played to the end (someone did not rewind it); everything
+// A fresh shop: the master on its shelf, played to the end (someone did not rewind it); everything
 // else empty. Counts are kept.
 reset_room :: proc(g: ^Game) {
 	g.px, g.pz = START_X, START_Z
 	g.facing = .North
 	g.held = .None
-	g.master_on_shelf, g.master_in_deck, g.master_at_end = true, false, true
-	g.master_rewind, g.copy_rewind, g.copying = 0, 0, 0
-	g.copy_deck, g.copy_at_end = .Empty, false
+	g.master_on_shelf = true
+	g.lines = {}
+	g.lines[0].master_at_end = true
+	g.rewinder = {}
 	g.sleeve, g.sleeve_folds = .Empty, 0
 	g.box, g.box_folds, g.box_tapes = .Empty, 0, 0
 	g.belt = 0
@@ -211,10 +401,12 @@ faced :: proc(g: ^Game) -> (x, z: int) {
 	return g.px + DIR_DX[g.facing], g.pz + DIR_DZ[g.facing]
 }
 
-faced_station :: proc(g: ^Game) -> Station {
+faced_spot :: proc(g: ^Game) -> Spot {
 	x, z := faced(g)
-	return station_at(x, z)
+	return spot_at(g, x, z)
 }
+
+faced_station :: proc(g: ^Game) -> Station {return faced_spot(g).st}
 
 say :: proc(g: ^Game, text: string) {
 	g.message = text
@@ -249,6 +441,8 @@ STATION_NAMES := [Station]string {
 	.Flat_Boxes   = "The flat boxes.",
 	.Box_Table    = "The box table.",
 	.Belt         = "The belt.",
+	.Order_Desk   = "The order desk.",
+	.Rewinder     = "The rewinder.",
 }
 
 HELD_NAMES := [Held]string {
@@ -260,16 +454,17 @@ HELD_NAMES := [Held]string {
 	.Sleeved     = "a sleeved copy",
 	.Flat_Box    = "a flat box",
 	.Full_Box    = "a full box",
+	.Wound       = "an unrewound copy",
 }
 
 step_toward :: proc(g: ^Game, d: Dir) {
 	nx, nz := g.px + DIR_DX[d], g.pz + DIR_DZ[d]
-	if walkable(nx, nz) {
+	if walkable(g, nx, nz) {
 		g.px, g.pz = nx, nz
 		play(g, .Step)
 		return
 	}
-	if in_room(nx, nz) {refuse(g, STATION_NAMES[station_at(nx, nz)])} else {refuse(g, "A wall.")}
+	if in_room(g, nx, nz) {refuse(g, STATION_NAMES[station_at(g, nx, nz)])} else {refuse(g, "A wall.")}
 }
 
 turn :: proc(d: Dir, by: int) -> Dir {
@@ -287,6 +482,10 @@ press :: proc(g: ^Game, cmd: Command) {
 		g.phase = .Title // anything goes back
 		return
 	case .Play:
+	}
+	if g.shop {
+		shop_press(g, cmd)
+		return
 	}
 	switch cmd {
 	case .Forward:
@@ -307,24 +506,26 @@ press :: proc(g: ^Game, cmd: Command) {
 	}
 }
 
-// Whether the master is ready for a copy.
-master_ready :: proc(g: ^Game) -> bool {
-	return g.master_in_deck && !g.master_at_end && g.master_rewind == 0
+// Whether a line's master is ready for a copy.
+master_ready :: proc(g: ^Game, l: int) -> bool {
+	ln := &g.lines[l]
+	return ln.master_in && !ln.master_at_end && ln.master_rewind == 0
 }
 
 action :: proc(g: ^Game) {
-	switch faced_station(g) {
+	sp := faced_spot(g)
+	switch sp.st {
 	case .None:
 		x, z := faced(g)
-		if in_room(x, z) {refuse(g, "Nothing there.")} else {refuse(g, "A wall.")}
+		if in_room(g, x, z) {refuse(g, "Nothing there.")} else {refuse(g, "A wall.")}
 	case .Master_Shelf:
 		master_shelf(g)
 	case .Master_Deck:
-		master_deck(g)
+		master_deck(g, sp.line)
 	case .Copy_Button:
-		copy_button(g)
+		copy_button(g, sp.line)
 	case .Copy_Deck:
-		copy_deck(g)
+		copy_deck(g, sp.line, sp.deck)
 	case .Blanks:
 		supply(g, .Blank, "Only blank tapes go back on this shelf.")
 	case .Sleeves:
@@ -337,6 +538,11 @@ action :: proc(g: ^Game) {
 		box_table(g)
 	case .Belt:
 		belt(g)
+	case .Order_Desk:
+		g.shop, g.shop_sel = true, 0
+		play(g, .Button)
+	case .Rewinder:
+		rewinder(g)
 	}
 }
 
@@ -369,94 +575,153 @@ master_shelf :: proc(g: ^Game) {
 	}
 }
 
-master_deck :: proc(g: ^Game) {
-	if !g.master_in_deck {
+master_deck :: proc(g: ^Game, l: int) {
+	ln := &g.lines[l]
+	if !ln.master_in {
 		#partial switch g.held {
 		case .Master:
-			g.master_in_deck = true
+			ln.master_in = true
 			g.held = .None
 			play(g, .Clunk)
 		case .None:
 			refuse(g, "The master deck is empty.")
-		case .Blank, .Copy:
-			refuse(g, "That goes in the copy deck.")
+		case .Blank, .Copy, .Wound:
+			refuse(g, "That goes in a copy deck.")
 		case:
 			refuse(g, "Only the master goes in this deck.")
 		}
 		return
 	}
 	switch {
-	case g.copying > 0:
+	case ln.copying > 0:
 		refuse(g, "It is copying.")
-	case g.master_rewind > 0:
+	case ln.master_rewind > 0:
 		refuse(g, "It is rewinding.")
-	case g.master_at_end:
-		g.master_rewind = REWIND_SECONDS
+	case ln.master_at_end:
+		ln.master_rewind = rewind_seconds(g)
 		play(g, .Button)
+	case l != 0:
+		refuse(g, "This master stays in its deck.")
 	case g.held != .None:
 		refuse(g, "The master is in. Your hands are full.")
 	case:
-		g.master_in_deck = false
+		ln.master_in = false
 		g.held = .Master
 		play(g, .Clunk)
 	}
 }
 
-copy_deck :: proc(g: ^Game) {
-	if g.copy_deck == .Empty {
+rewinder_free :: proc(g: ^Game) -> int {
+	for i in 0 ..< rewinder_slots(g) {if !g.rewinder[i].full {return i}}
+	return -1
+}
+
+copy_deck :: proc(g: ^Game, l, d: int) {
+	dk := &g.lines[l].decks[d]
+	if dk.tape == .Empty {
 		#partial switch g.held {
 		case .Blank:
-			g.copy_deck = .Blank
+			dk.tape = .Blank
 			g.held = .None
 			play(g, .Clunk)
-		case .Copy:
-			g.copy_deck = .Copy
-			g.copy_at_end = false
+		case .Copy, .Wound:
+			dk.tape = .Copy
+			dk.at_end = g.held == .Wound
 			g.held = .None
 			play(g, .Clunk)
 		case .None:
 			refuse(g, "The copy deck is empty.")
 		case .Master:
-			refuse(g, "The master goes in the other deck.")
+			refuse(g, "The master goes in the master deck.")
 		case:
 			refuse(g, "Only tapes go in the deck.")
 		}
 		return
 	}
 	switch {
-	case g.copying > 0:
-		refuse(g, "It is copying.")
-	case g.copy_rewind > 0:
+	case dk.recording:
+		refuse(g, "It is recording.")
+	case dk.rewind > 0:
 		refuse(g, "It is rewinding.")
-	case g.copy_deck == .Copy && g.copy_at_end:
-		g.copy_rewind = REWIND_SECONDS
+	case dk.tape == .Copy && dk.at_end && rewinder_free(g) >= 0 && g.held == .None:
+		// With room in the rewinder the copy comes out as it is, and the deck is free at once.
+		dk.tape, dk.at_end = .Empty, false
+		g.held = .Wound
+		play(g, .Clunk)
+	case dk.tape == .Copy && dk.at_end:
+		dk.rewind = rewind_seconds(g)
 		play(g, .Button)
 	case g.held != .None:
 		refuse(g, "The deck is full. Your hands are full.")
 	case:
-		g.held = .Blank if g.copy_deck == .Blank else .Copy
-		g.copy_deck = .Empty
+		g.held = .Blank if dk.tape == .Blank else .Copy
+		dk.tape = .Empty
 		play(g, .Clunk)
 	}
 }
 
-copy_button :: proc(g: ^Game) {
+// Starts a copy on line l if it can; the reason it can't otherwise.
+start_copy :: proc(g: ^Game, l: int) -> (ok: bool, why: string) {
+	ln := &g.lines[l]
 	switch {
-	case g.copying > 0:
-		refuse(g, "It is already copying.")
-	case !g.master_in_deck:
-		refuse(g, "Put the master in the master deck.")
-	case g.master_rewind > 0:
-		refuse(g, "The master is still rewinding.")
-	case g.master_at_end:
-		refuse(g, "Rewind the master first.")
-	case g.copy_deck == .Empty:
-		refuse(g, "Put a blank tape in the copy deck.")
-	case g.copy_deck == .Copy:
-		refuse(g, "That tape is already a copy.")
+	case ln.copying > 0:
+		return false, "It is already copying."
+	case !ln.master_in:
+		return false, "Put the master in the master deck."
+	case ln.master_rewind > 0:
+		return false, "The master is still rewinding."
+	case ln.master_at_end:
+		return false, "Rewind the master first."
+	}
+	n := 0
+	for d in 0 ..< deck_count(g) {
+		dk := &ln.decks[d]
+		dk.recording = dk.tape == .Blank && dk.rewind == 0
+		if dk.recording {n += 1}
+	}
+	if n == 0 {
+		any_copy := false
+		for d in 0 ..< deck_count(g) {if ln.decks[d].tape == .Copy {any_copy = true}}
+		return false, "Those tapes are copies already." if any_copy else "Put a blank tape in a copy deck."
+	}
+	ln.copy_len = copy_seconds(g)
+	ln.copying = ln.copy_len
+	return true, ""
+}
+
+copy_button :: proc(g: ^Game, l: int) {
+	if ok, why := start_copy(g, l); ok {play(g, .Button)} else {refuse(g, why)}
+}
+
+rewinder :: proc(g: ^Game) {
+	n := rewinder_slots(g)
+	#partial switch g.held {
+	case .Wound:
+		i := rewinder_free(g)
+		if i < 0 {
+			refuse(g, "The rewinder is full.")
+			return
+		}
+		g.rewinder[i] = {true, rewind_seconds(g)}
+		g.held = .None
+		play(g, .Clunk)
+	case .None:
+		busy := false
+		for i in 0 ..< n {
+			s := &g.rewinder[i]
+			if s.full && s.t == 0 {
+				s.full = false
+				g.held = .Copy
+				play(g, .Clunk)
+				return
+			}
+			if s.full {busy = true}
+		}
+		refuse(g, "It is rewinding." if busy else "The rewinder is empty.")
+	case .Copy:
+		refuse(g, "That one is rewound already.")
 	case:
-		g.copying = COPY_SECONDS
-		play(g, .Button)
+		refuse(g, "Only copies go in the rewinder.")
 	}
 }
 
@@ -474,7 +739,7 @@ sleeve_table :: proc(g: ^Game) {
 			play(g, .Drop)
 		case .None:
 			refuse(g, "Bring a flat sleeve.")
-		case .Copy:
+		case .Copy, .Wound:
 			refuse(g, "Fold a sleeve for it first.")
 		case:
 			refuse(g, "That does not go on the sleeve table.")
@@ -493,6 +758,8 @@ sleeve_table :: proc(g: ^Game) {
 			g.sleeve = .Sleeved
 			g.held = .None
 			play(g, .Drop)
+		case .Wound:
+			refuse(g, "Rewind it first.")
 		case .Blank:
 			refuse(g, "That tape is blank. Copy it first.")
 		case .None:
@@ -554,7 +821,7 @@ box_table :: proc(g: ^Game) {
 			g.box_tapes += 1
 			g.held = .None
 			play(g, .Drop)
-		case .Copy:
+		case .Copy, .Wound:
 			refuse(g, "Sleeve it first.")
 		case .None:
 			sayf(g, "%d more to fill it.", BOX_TAPES - g.box_tapes)
@@ -594,6 +861,87 @@ belt :: proc(g: ^Game) {
 	}
 }
 
+// A box has gone out: it counts toward the order, and a filled order pays.
+ship :: proc(g: ^Game) {
+	g.shipped += 1
+	g.order_shipped += 1
+	if g.order_shipped >= order_boxes(g) {
+		pay := order_pay(g)
+		g.cash += pay
+		g.orders_filled += 1
+		g.order_shipped = 0
+		sayf(g, "Order filled: $%d paid.", pay)
+		play(g, .Paid)
+	}
+}
+
+// --- The catalogue ----------------------------------------------------------------------------
+
+// Whether an upgrade is listed at all: not owned, and what it builds on is owned.
+listed :: proc(g: ^Game, u: Upgrade) -> bool {
+	e := CATALOGUE[u]
+	return !has(g, u) && (!e.has_prev || has(g, e.prev))
+}
+
+unlocked :: proc(g: ^Game, u: Upgrade) -> bool {return g.orders_filled >= CATALOGUE[u].orders}
+
+// The catalogue's lines in order; the line after the last is "Leave".
+shop_items :: proc(g: ^Game, out: []Upgrade) -> int {
+	n := 0
+	for u in Upgrade {
+		if listed(g, u) && n < len(out) {
+			out[n] = u
+			n += 1
+		}
+	}
+	return n
+}
+
+shop_press :: proc(g: ^Game, cmd: Command) {
+	items: [len(Upgrade)]Upgrade
+	n := shop_items(g, items[:])
+	#partial switch cmd {
+	case .Forward:
+		g.shop_sel = (g.shop_sel + n) % (n + 1)
+		play(g, .Step)
+	case .Back:
+		g.shop_sel = (g.shop_sel + 1) % (n + 1)
+		play(g, .Step)
+	case .Action:
+		if g.shop_sel >= n {
+			g.shop = false
+			return
+		}
+		buy(g, items[g.shop_sel])
+		g.shop_sel = min(g.shop_sel, shop_items(g, items[:]))
+	case:
+		g.shop = false // turning or stepping aside leaves the desk
+	}
+}
+
+buy :: proc(g: ^Game, u: Upgrade) {
+	e := CATALOGUE[u]
+	switch {
+	case !unlocked(g, u):
+		refuse(g, fmt.bprintf(g.msg_buf[:], "Fill %d orders to unlock it.", e.orders))
+		g.message_t = 2.5
+	case g.cash < e.price:
+		refuse(g, "Not enough cash.")
+	case:
+		g.cash -= e.price
+		g.owned += {u}
+		if u == .Back_Room {
+			// The back copier comes with its own master, played to the end.
+			g.lines[1] = {}
+			g.lines[1].master_in, g.lines[1].master_at_end = true, true
+		}
+		sayf(g, "Bought: %s.", e.name)
+		play(g, .Buy)
+	}
+}
+
+// --- Time ---------------------------------------------------------------------------------------
+
 update :: proc(g: ^Game, dt: f32) {
 	if g.message_t > 0 {
 		g.message_t -= dt
@@ -601,88 +949,228 @@ update :: proc(g: ^Game, dt: f32) {
 	}
 	if g.phase != .Play {return}
 	g.time += dt
-	if g.copying > 0 {
-		g.copying -= dt
-		if g.copying <= 0 {
-			g.copying = 0
-			g.master_at_end = true
-			g.copy_deck, g.copy_at_end = .Copy, true
-			g.copies += 1
-			play(g, .Copied)
+	for l in 0 ..< line_count(g) {
+		ln := &g.lines[l]
+		if ln.copying > 0 {
+			ln.copying -= dt
+			if ln.copying <= 0 {
+				ln.copying = 0
+				ln.master_at_end = true
+				for &dk in ln.decks {
+					if !dk.recording {continue}
+					dk.recording = false
+					dk.tape, dk.at_end = .Copy, true
+					g.copies += 1
+				}
+				play(g, .Copied)
+			}
+		}
+		if ln.master_rewind > 0 {
+			ln.master_rewind -= dt
+			if ln.master_rewind <= 0 {
+				ln.master_rewind = 0
+				ln.master_at_end = false
+				play(g, .Rewound)
+			}
+		}
+		for &dk in ln.decks {
+			if dk.rewind > 0 {
+				dk.rewind -= dt
+				if dk.rewind <= 0 {
+					dk.rewind = 0
+					dk.at_end = false
+					play(g, .Rewound)
+				}
+			}
 		}
 	}
-	if g.master_rewind > 0 {
-		g.master_rewind -= dt
-		if g.master_rewind <= 0 {
-			g.master_rewind = 0
-			g.master_at_end = false
-			play(g, .Rewound)
-		}
-	}
-	if g.copy_rewind > 0 {
-		g.copy_rewind -= dt
-		if g.copy_rewind <= 0 {
-			g.copy_rewind = 0
-			g.copy_at_end = false
-			play(g, .Rewound)
+	for &s in g.rewinder {
+		if s.full && s.t > 0 {
+			s.t -= dt
+			if s.t <= 0 {
+				s.t = 0
+				play(g, .Rewound)
+			}
 		}
 	}
 	if g.belt > 0 {
 		g.belt -= dt
 		if g.belt <= 0 {
 			g.belt = 0
-			g.shipped += 1
+			ship(g)
+		}
+	}
+	for h in Helper {
+		if !has(g, HELPER_UPGRADE[h]) {continue}
+		g.helper_t[h] += dt
+		if g.helper_t[h] >= HELPER_STEP {
+			g.helper_t[h] = 0
+			helper_act(g, h)
+		}
+	}
+}
+
+// One action by a hired helper, if there is one to do. Helpers work beside the player and never take
+// what the player is holding.
+helper_act :: proc(g: ^Game, h: Helper) {
+	switch h {
+	case .Sleeve_Folder:
+		switch g.sleeve {
+		case .Empty:
+			g.sleeve, g.sleeve_folds = .Flat, 0
+		case .Flat:
+			g.sleeve_folds += 1
+			if g.sleeve_folds >= SLEEVE_FOLDS {g.sleeve = .Folded}
+		case .Folded, .Sleeved:
+		}
+	case .Box_Folder:
+		#partial switch g.box {
+		case .Empty:
+			g.box, g.box_folds, g.box_tapes = .Flat, 0, 0
+		case .Flat:
+			g.box_folds += 1
+			if g.box_folds >= BOX_FOLDS {g.box = .Open}
+		}
+	case .Packer:
+		#partial switch g.box {
+		case .Open:
+			if g.box_tapes >= BOX_TAPES {g.box = .Closed}
+		case .Closed:
+			g.box = .Taped
+		case .Taped:
+			if g.belt == 0 {
+				g.box, g.box_tapes = .Empty, 0
+				g.belt = BELT_SECONDS
+				play(g, .Belt)
+			}
+		}
+	case .Sleever:
+		if g.sleeve == .Sleeved && g.box == .Open && g.box_tapes < BOX_TAPES {
+			g.sleeve = .Empty
+			g.box_tapes += 1
+		} else if g.sleeve == .Folded && take_rewound_copy(g) {
+			g.sleeve = .Sleeved
+		}
+	case .Operator:
+		operate(g)
+	}
+}
+
+// A rewound copy for the sleever, from a copy deck or the rewinder.
+take_rewound_copy :: proc(g: ^Game) -> bool {
+	for i in 0 ..< rewinder_slots(g) {
+		s := &g.rewinder[i]
+		if s.full && s.t == 0 {
+			s.full = false
+			return true
+		}
+	}
+	for l in 0 ..< line_count(g) {
+		for d in 0 ..< deck_count(g) {
+			dk := &g.lines[l].decks[d]
+			if dk.tape == .Copy && !dk.at_end && dk.rewind == 0 && !dk.recording {
+				dk.tape = .Empty
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The copier operator's next action on any line: clear wound copies (to the rewinder when it has
+// room), load blanks, rewind the master, and press COPY once every deck holds a tape.
+operate :: proc(g: ^Game) {
+	for l in 0 ..< line_count(g) {
+		ln := &g.lines[l]
+		for d in 0 ..< deck_count(g) {
+			dk := &ln.decks[d]
+			if dk.recording || dk.rewind > 0 {continue}
+			if dk.tape == .Copy && dk.at_end {
+				if i := rewinder_free(g); i >= 0 {
+					dk.tape, dk.at_end = .Empty, false
+					g.rewinder[i] = {true, rewind_seconds(g)}
+				} else {
+					dk.rewind = rewind_seconds(g)
+				}
+				return
+			}
+			if dk.tape == .Empty && ln.copying == 0 {
+				dk.tape = .Blank
+				return
+			}
+		}
+		if ln.master_in && ln.master_at_end && ln.copying == 0 && ln.master_rewind == 0 {
+			ln.master_rewind = rewind_seconds(g)
+			return
+		}
+		if master_ready(g, l) && ln.copying == 0 {
+			empty := false
+			for d in 0 ..< deck_count(g) {if ln.decks[d].tape == .Empty {empty = true}}
+			if !empty {
+				if ok, _ := start_copy(g, l); ok {return}
+			}
 		}
 	}
 }
 
 // Where the tape in a deck is wound to: 0 at the start, 1 at the end.
-master_position :: proc(g: ^Game) -> f32 {
-	if g.copying > 0 {return 1 - g.copying / COPY_SECONDS}
-	if g.master_rewind > 0 {return g.master_rewind / REWIND_SECONDS}
-	return 1 if g.master_at_end else 0
+master_position :: proc(g: ^Game, l: int) -> f32 {
+	ln := &g.lines[l]
+	if ln.copying > 0 {return 1 - ln.copying / ln.copy_len}
+	if ln.master_rewind > 0 {return min(ln.master_rewind / rewind_seconds(g), 1)}
+	return 1 if ln.master_at_end else 0
 }
 
-copy_position :: proc(g: ^Game) -> f32 {
-	if g.copying > 0 {return 1 - g.copying / COPY_SECONDS}
-	if g.copy_rewind > 0 {return g.copy_rewind / REWIND_SECONDS}
-	return 1 if g.copy_at_end else 0
+deck_position :: proc(g: ^Game, l, d: int) -> f32 {
+	ln := &g.lines[l]
+	dk := &ln.decks[d]
+	if dk.recording {return 1 - ln.copying / ln.copy_len}
+	if dk.rewind > 0 {return min(dk.rewind / rewind_seconds(g), 1)}
+	return 1 if dk.at_end else 0
 }
 
 // One line about the faced station and what the action button would do there.
 describe :: proc(g: ^Game) -> string {
 	b := g.desc_buf[:]
-	switch faced_station(g) {
+	sp := faced_spot(g)
+	switch sp.st {
 	case .None:
 		return ""
 	case .Master_Shelf:
 		return "Master's shelf: the master." if g.master_on_shelf else "Master's shelf: empty."
 	case .Master_Deck:
+		ln := &g.lines[sp.line]
 		switch {
-		case !g.master_in_deck:
+		case !ln.master_in:
 			return "Master deck: empty."
-		case g.copying > 0:
+		case ln.copying > 0:
 			return "Master deck: playing."
-		case g.master_rewind > 0:
-			return fmt.bprintf(b, "Master deck: rewinding, %ds.", int(g.master_rewind + 0.99))
-		case g.master_at_end:
+		case ln.master_rewind > 0:
+			return fmt.bprintf(b, "Master deck: rewinding, %ds.", int(ln.master_rewind + 0.99))
+		case ln.master_at_end:
 			return "Master deck: at the end. Press to rewind."
+		case sp.line != 0:
+			return "Master deck: rewound."
 		}
 		return "Master deck: rewound. Press to take it out."
 	case .Copy_Button:
-		if g.copying > 0 {return fmt.bprintf(b, "COPY: copying, %ds left.", int(g.copying + 0.99))}
-		return "COPY: ready." if master_ready(g) && g.copy_deck == .Blank else "COPY: press to copy."
+		ln := &g.lines[sp.line]
+		if ln.copying > 0 {return fmt.bprintf(b, "COPY: copying, %ds left.", int(ln.copying + 0.99))}
+		return "COPY: press to copy every blank."
 	case .Copy_Deck:
+		dk := &g.lines[sp.line].decks[sp.deck]
 		switch {
-		case g.copy_deck == .Empty:
+		case dk.tape == .Empty:
 			return "Copy deck: empty."
-		case g.copying > 0:
+		case dk.recording:
 			return "Copy deck: recording."
-		case g.copy_rewind > 0:
-			return fmt.bprintf(b, "Copy deck: rewinding, %ds.", int(g.copy_rewind + 0.99))
-		case g.copy_deck == .Blank:
+		case dk.rewind > 0:
+			return fmt.bprintf(b, "Copy deck: rewinding, %ds.", int(dk.rewind + 0.99))
+		case dk.tape == .Blank:
 			return "Copy deck: a blank."
-		case g.copy_at_end:
+		case dk.at_end && rewinder_free(g) >= 0:
+			return "Copy deck: a copy, at the end. Press to take it out."
+		case dk.at_end:
 			return "Copy deck: a copy, at the end. Press to rewind."
 		}
 		return "Copy deck: a copy, rewound. Press to take it out."
@@ -719,6 +1207,15 @@ describe :: proc(g: ^Game) -> string {
 		}
 	case .Belt:
 		return "Belt: busy." if g.belt > 0 else "Belt: out to the boxes."
+	case .Order_Desk:
+		return fmt.bprintf(b, "Order desk: %d of %d boxes for $%d. Press to shop.", g.order_shipped, order_boxes(g), order_pay(g))
+	case .Rewinder:
+		ready, busy := 0, 0
+		for i in 0 ..< rewinder_slots(g) {
+			s := &g.rewinder[i]
+			if s.full && s.t == 0 {ready += 1} else if s.full {busy += 1}
+		}
+		return fmt.bprintf(b, "Rewinder: %d rewound, %d rewinding, %d slots.", ready, busy, rewinder_slots(g))
 	}
 	return ""
 }
@@ -728,4 +1225,12 @@ take_sounds :: proc(g: ^Game) -> []Sound {
 	n := g.sound_count
 	g.sound_count = 0
 	return g.sounds[:n]
+}
+
+// After a save is read back: what can't be trusted across a reload is cleared.
+loaded :: proc(g: ^Game) {
+	g.message, g.message_t = "", 0
+	g.sound_count = 0
+	g.shop = false
+	g.phase = .Title
 }
