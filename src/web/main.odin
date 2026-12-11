@@ -88,7 +88,7 @@ main :: proc() {
 	ctx = context
 	remote = bool(remote_mode())
 	state = game.new_game()
-	if load_state(&state, size_of(game.Game)) == size_of(game.Game) && state.version == game.SAVE_VERSION {
+	if n := load_state(&state, size_of(game.Game)); n > 0 && game.save_ok(&state, int(n)) {
 		game.loaded(&state)
 	} else {
 		state = game.new_game()
@@ -155,7 +155,7 @@ qa_fold :: proc "c" (which, n, copies: i32) {
 	g.held = .None
 	if which == 0 {
 		g.px, g.pz, g.facing = 1, 4, .West
-		if n >= game.SLEEVE_FOLDS {g.sleeve = .Folded} else {g.sleeve, g.sleeve_folds = .Flat, int(n)}
+		if n >= game.SLEEVE_FOLDS {g.sleeve, g.sleeves_ready = .Empty, max(g.sleeves_ready, 1)} else {g.sleeve, g.sleeve_folds = .Flat, int(n)}
 	} else {
 		g.px, g.pz, g.facing = game.GRID_W - 2, 3, .East
 		g.box_tapes = int(copies)
@@ -395,12 +395,18 @@ sleeve_shown: f32 // 0 flat .. SLEEVE_FOLDS folded
 box_shown: f32 // 0 flat .. BOX_FOLDS open .. BOX_FOLDS + 1 closed
 sleeve_was: game.Sleeve_State // the tables' states last frame, to tell a finished thing set down
 box_was: game.Box_State
+sleeve_finishing: bool // the sleeve just folded, still shown in the working spot
 
 ease_folds :: proc(dt: f32) {
 	g := &state
 	st: f32 = -1
+	// The last fold puts the sleeve on the stack at once; it is still shown finishing its fold in the
+	// working spot, then joins the stack.
+	if sleeve_was == .Flat && g.sleeve == .Empty {sleeve_finishing = true}
+	if g.sleeve != .Empty || sleeve_shown >= game.SLEEVE_FOLDS - 0.001 {sleeve_finishing = false}
 	switch g.sleeve {
 	case .Empty:
+		if sleeve_finishing {st = game.SLEEVE_FOLDS}
 	case .Flat:
 		st = f32(g.sleeve_folds)
 	case .Folded, .Sleeved:
@@ -988,17 +994,20 @@ draw_cell :: proc(x, z: int) {
 		deck_face(x, sp.line, dk.tape != .Empty, TAPE, dk.rewind > 0, dk.recording || dk.rewind > 0, game.deck_position(g, sp.line, sp.deck))
 	case .Blanks:
 		c := table(x, z, hi(faced, FURNITURE))
-		for i in 0 ..< 5 {tape_on({c.x, c.y + f32(i) * (TAPE_H + 0.004), c.z}, TAPE, false)}
+		for i in 0 ..< pile(g.blanks, 5) {tape_on({c.x, c.y + f32(i) * (TAPE_H + 0.004), c.z}, TAPE, false)}
 	case .Sleeves:
 		c := table(x, z, hi(faced, FURNITURE))
-		for i in 0 ..< 6 {sheet({c.x, c.y + 0.004 + f32(i) * 0.012, c.z}, SLEEVE_W * 2 + SLEEVE_H * 2, SLEEVE_L, 1, CARD)}
+		for i in 0 ..< pile(g.flat_sleeves, 6) {sheet({c.x, c.y + 0.004 + f32(i) * 0.012, c.z}, SLEEVE_W * 2 + SLEEVE_H * 2, SLEEVE_L, 1, CARD)}
 	case .Flat_Boxes:
 		c := table(x, z, hi(faced, FURNITURE))
 		// Knocked-down boxes: wall height plus flap across, two walls' width along.
-		for i in 0 ..< 5 {sheet({c.x, c.y + 0.004 + f32(i) * 0.014, c.z}, BOX_Y + FLAP, BOX_Z + BOX_X, 1, CARD)}
+		for i in 0 ..< pile(g.flat_boxes, 5) {sheet({c.x, c.y + 0.004 + f32(i) * 0.014, c.z}, BOX_Y + FLAP, BOX_Z + BOX_X, 1, CARD)}
 	case .Sleeve_Table:
 		c := table(x, z, hi(faced, FURNITURE))
-		if g.sleeve != .Empty {sleeve_on(c, sleeve_shown, g.sleeve == .Sleeved)}
+		// The stack of folded sleeves on the north half, the working spot on the south half.
+		ready := g.sleeves_ready - (1 if sleeve_finishing else 0)
+		for i in 0 ..< ready {sleeve_on({c.x, c.y + f32(i) * (SLEEVE_H + 0.003), c.z - 0.2}, game.SLEEVE_FOLDS, false)}
+		if g.sleeve != .Empty || sleeve_finishing {sleeve_on({c.x, c.y, c.z + 0.2}, sleeve_shown, g.sleeve == .Sleeved)}
 	case .Box_Table:
 		c := table(x, z, hi(faced, FURNITURE))
 		little_box_on(c)
@@ -1011,13 +1020,16 @@ draw_cell :: proc(x, z: int) {
 	}
 }
 
+// How many of a supply to draw: the pile shrinks only as it runs low, and is gone when it is out.
+pile :: proc(count, most: int) -> int {return clamp(count, 0, most)}
+
 // Helpers stand in the open cells beside their stations, off the cell's middle where the player stands.
 draw_helpers :: proc(x, z: int) {
 	g := &state
 	fx, fz := f32(x), f32(z)
 	if x == 1 && z == 4 {
 		if game.has(g, .Sleeve_Folder) {helper_figure(fx + 0.25, fz + 0.12, .West, g.sleeve == .Flat)}
-		if game.has(g, .Sleever) {helper_figure(fx + 0.25, fz + 0.88, .West, g.sleeve == .Folded || g.sleeve == .Sleeved)}
+		if game.has(g, .Sleever) {helper_figure(fx + 0.25, fz + 0.88, .West, g.sleeve == .Sleeved || g.sleeves_ready > 0)}
 	}
 	if x == game.GRID_W - 2 && z == 3 {
 		if game.has(g, .Box_Folder) {helper_figure(fx + 0.75, fz + 0.12, .East, g.box == .Flat)}
@@ -1177,37 +1189,51 @@ draw_shop :: proc() {
 	text(W / 2, 38, "ORDER DESK", HILITE, 1, true)
 	text(W / 2, 50, fmt.bprintf(buf[:], "Order %d: %d of %d boxes shipped, pays $%d", g.orders_filled + 1, g.order_shipped, game.order_boxes(g), game.order_pay(g)), TEXT, 1, true)
 	text(W / 2, 60, fmt.bprintf(buf[:], "Cash $%d   Orders filled %d", g.cash, g.orders_filled), TEXT, 1, true)
-	items: [len(game.Upgrade)]game.Upgrade
+	items: [game.SHOP_MAX]game.Shop_Item
 	n := game.shop_items(g, items[:])
 	first := clamp(g.shop_sel - SHOP_ROWS / 2, 0, max(0, n + 1 - SHOP_ROWS))
 	y: f32 = 76
+	blurb := ""
+	bbuf: [48]u8
 	for i in first ..< min(n + 1, first + SHOP_ROWS) {
 		sel := i == g.shop_sel
 		if i == n {
 			text(W / 2, y, "> Leave <" if sel else "Leave", HILITE if sel else DIM, 1, true)
 			break
 		}
-		u := items[i]
-		e := game.CATALOGUE[u]
+		it := items[i]
 		col: u32 = TEXT
 		pbuf: [32]u8
-		price := fmt.bprintf(pbuf[:], "$%d", e.price)
-		switch {
-		case !game.unlocked(g, u):
-			col = DIM
-			price = fmt.bprintf(pbuf[:], "after %d orders", e.orders)
-		case g.cash < e.price:
-			col = DIM
+		name: string
+		price: string
+		if it.is_supply {
+			e := game.SUPPLIES[it.supply]
+			name = e.name
+			price = fmt.bprintf(pbuf[:], "$%d", e.price)
+			if g.cash < e.price {col = DIM}
+			if sel {blurb = fmt.bprintf(bbuf[:], "You have %d.", game.stock(g, it.supply)^)}
+		} else {
+			e := game.CATALOGUE[it.upgrade]
+			name = e.name
+			price = fmt.bprintf(pbuf[:], "$%d", e.price)
+			switch {
+			case !game.unlocked(g, it.upgrade):
+				col = DIM
+				price = fmt.bprintf(pbuf[:], "after %d orders", e.orders)
+			case g.cash < e.price:
+				col = DIM
+			}
+			if sel {blurb = e.blurb}
 		}
 		if sel {
 			col = HILITE
 			text(14, y, ">", HILITE)
 		}
-		text(22, y, e.name, col)
+		text(22, y, name, col)
 		text(W - 14 - f32(len(price)) * 5, y, price, col)
 		y += 10
 	}
-	if g.shop_sel < n {text(W / 2, 176, game.CATALOGUE[items[g.shop_sel]].blurb, DIM, 1, true)}
+	if blurb != "" {text(W / 2, 176, blurb, DIM, 1, true)}
 	if g.message != "" {
 		text(W / 2, 188, g.message, HILITE, 1, true)
 	} else {

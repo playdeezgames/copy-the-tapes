@@ -312,11 +312,12 @@
       },
       load_state: (ptr, n) => {
         try {
+          // An older, shorter save fills the front; the game decides whether it can use it.
           const t = atob(localStorage.getItem(SHOP_KEY) || "");
-          if (t.length !== n) return 0;
-          const b = new Uint8Array(memory.memory.buffer, ptr, n);
-          for (let i = 0; i < n; i++) b[i] = t.charCodeAt(i);
-          return n;
+          if (t.length === 0 || t.length > n) return 0;
+          const b = new Uint8Array(memory.memory.buffer, ptr, t.length);
+          for (let i = 0; i < t.length; i++) b[i] = t.charCodeAt(i);
+          return t.length;
         } catch (e) { return 0; }
       },
       draw_text: (x, y, ptr, len, rgb, scale, centered) => {

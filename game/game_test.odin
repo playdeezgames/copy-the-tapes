@@ -187,13 +187,14 @@ blank_cannot_be_sleeved_and_folding_needs_empty_hands :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.held, Held.None)
 	go(t, &g, .Sleeve_Table)
 	for _ in 0 ..< SLEEVE_FOLDS {press(&g, .Action)}
-	testing.expect_value(t, g.sleeve, Sleeve_State.Folded)
+	testing.expect_value(t, g.sleeve, Sleeve_State.Empty)
+	testing.expect_value(t, g.sleeves_ready, 1)
 	go(t, &g, .Blanks)
 	press(&g, .Action)
 	go(t, &g, .Sleeve_Table)
 	press(&g, .Action)
 	testing.expect_value(t, g.message, "That tape is blank. Copy it first.")
-	testing.expect_value(t, g.sleeve, Sleeve_State.Folded)
+	testing.expect_value(t, g.sleeves_ready, 1)
 }
 
 @(test)
@@ -318,13 +319,27 @@ orders_pay_when_filled :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.cash, 450 + 2 * 250)
 }
 
+// Moves the catalogue's selection to an upgrade; false if it is not listed.
+select :: proc(g: ^Game, u: Upgrade) -> bool {
+	items: [SHOP_MAX]Shop_Item
+	n := shop_items(g, items[:])
+	for i in 0 ..< n {
+		if !items[i].is_supply && items[i].upgrade == u {
+			g.shop_sel = i
+			return true
+		}
+	}
+	return false
+}
+
 @(test)
 catalogue_buys_what_is_unlocked_and_affordable :: proc(t: ^testing.T) {
 	g := playing()
 	go(t, &g, .Order_Desk)
 	press(&g, .Action)
 	testing.expect(t, g.shop)
-	press(&g, .Action) // Faster copier I, no cash
+	testing.expect(t, select(&g, .Copier_1))
+	press(&g, .Action) // no cash
 	testing.expect_value(t, g.message, "Not enough cash.")
 	g.cash = 1000
 	press(&g, .Action)
@@ -332,19 +347,11 @@ catalogue_buys_what_is_unlocked_and_affordable :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.cash, 940)
 	testing.expect_value(t, copy_seconds(&g), 24)
 	// The rewinder needs two orders filled.
-	items: [len(Upgrade)]Upgrade
-	n := shop_items(&g, items[:])
-	for i in 0 ..< n {if items[i] == .Rewinder_1 {g.shop_sel = i}}
+	testing.expect(t, select(&g, .Rewinder_1))
 	press(&g, .Action)
 	testing.expect(t, !has(&g, .Rewinder_1))
 	// Faster copier II is listed now that I is owned; III is not yet.
-	n = shop_items(&g, items[:])
-	found2, found3 := false, false
-	for i in 0 ..< n {
-		if items[i] == .Copier_2 {found2 = true}
-		if items[i] == .Copier_3 {found3 = true}
-	}
-	testing.expect(t, found2 && !found3)
+	testing.expect(t, select(&g, .Copier_2) && !select(&g, .Copier_3))
 	// Down past the last item is Leave; turning also leaves.
 	press(&g, .Turn_Left)
 	testing.expect(t, !g.shop)
@@ -384,7 +391,7 @@ rewinder_frees_the_deck :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.held, Held.Wound)
 	testing.expect_value(t, g.lines[0].decks[0].tape, Deck_Tape.Empty)
 	go(t, &g, .Sleeve_Table)
-	g.sleeve = .Folded
+	g.sleeves_ready = 1
 	press(&g, .Action)
 	testing.expect_value(t, g.message, "Rewind it first.")
 	go(t, &g, .Rewinder)
@@ -427,6 +434,7 @@ helpers_run_the_shop :: proc(t: ^testing.T) {
 	g := playing()
 	g.owned = {.Deck_2, .Deck_3, .Deck_4, .Copier_1, .Copier_2, .Copier_3, .Rewinder_1, .Rewinder_2,
 		.Rewinder_4, .Sleeve_Folder, .Box_Folder, .Packer, .Sleever, .Operator}
+	g.blanks, g.flat_sleeves, g.flat_boxes = 1000, 1000, 100
 	g.master_on_shelf = false
 	g.lines[0].master_in = true
 	advance(&g, 600)
@@ -440,7 +448,89 @@ helpers_leave_held_things_alone :: proc(t: ^testing.T) {
 	g := playing()
 	g.owned = {.Sleeve_Folder, .Box_Folder}
 	advance(&g, 10)
-	testing.expect_value(t, g.sleeve, Sleeve_State.Folded)
+	testing.expect(t, g.sleeves_ready >= 2) // one at a time, onto the stack
+	testing.expect_value(t, g.flat_sleeves, START_SLEEVES - g.sleeves_ready - (1 if g.sleeve == .Flat else 0))
 	testing.expect_value(t, g.box, Box_State.Open)
+	testing.expect_value(t, g.flat_boxes, START_BOXES - 1)
 	testing.expect_value(t, g.held, Held.None)
+}
+
+@(test)
+supplies_run_out_and_restock :: proc(t: ^testing.T) {
+	g := playing()
+	testing.expect_value(t, g.blanks, 24)
+	testing.expect_value(t, g.flat_sleeves, 20)
+	testing.expect_value(t, g.flat_boxes, 10)
+	g.blanks = 1
+	go(t, &g, .Blanks)
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.Blank)
+	testing.expect_value(t, g.blanks, 0)
+	press(&g, .Action) // back on the shelf
+	testing.expect_value(t, g.blanks, 1)
+	press(&g, .Action)
+	g.held = .None // used
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.None)
+	testing.expect_value(t, g.message, "Out of blank tapes. Buy more at the order desk.")
+	// The catalogue's first lines restock: 12 blanks $6, 20 sleeves $5, 10 boxes $5.
+	g.cash = 16
+	go(t, &g, .Order_Desk)
+	press(&g, .Action)
+	g.shop_sel = 0
+	press(&g, .Action)
+	testing.expect_value(t, g.blanks, 12)
+	testing.expect_value(t, g.cash, 10)
+	g.shop_sel = 1
+	press(&g, .Action)
+	testing.expect_value(t, g.flat_sleeves, 40)
+	g.shop_sel = 2
+	press(&g, .Action)
+	testing.expect_value(t, g.flat_boxes, 20)
+	testing.expect_value(t, g.cash, 0)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "Not enough cash.")
+	testing.expect_value(t, g.flat_boxes, 20)
+}
+
+@(test)
+sleeve_table_stacks_sleeves :: proc(t: ^testing.T) {
+	g := playing()
+	for _ in 0 ..< 3 {
+		go(t, &g, .Sleeves)
+		press(&g, .Action)
+		go(t, &g, .Sleeve_Table)
+		press(&g, .Action)
+		press(&g, .Action) // a flat sleeve is being folded: no second one on top of it
+		testing.expect_value(t, g.held, Held.None)
+		for _ in 1 ..< SLEEVE_FOLDS {press(&g, .Action)}
+	}
+	testing.expect_value(t, g.sleeves_ready, 3)
+	testing.expect_value(t, g.flat_sleeves, START_SLEEVES - 3)
+	g.held = .Copy
+	press(&g, .Action)
+	testing.expect_value(t, g.sleeve, Sleeve_State.Sleeved)
+	testing.expect_value(t, g.sleeves_ready, 2)
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.Sleeved)
+	// The stack is full at SLEEVES_READY_MAX.
+	g.held, g.sleeves_ready = .Flat_Sleeve, SLEEVES_READY_MAX
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "No room for another sleeve.")
+	testing.expect_value(t, g.held, Held.Flat_Sleeve)
+}
+
+@(test)
+version_2_save_reads_with_new_supplies :: proc(t: ^testing.T) {
+	g := new_game()
+	g.version = 2
+	g.sleeve = .Folded
+	testing.expect(t, save_ok(&g, V2_SIZE))
+	testing.expect_value(t, g.version, SAVE_VERSION)
+	testing.expect_value(t, g.sleeve, Sleeve_State.Empty)
+	testing.expect_value(t, g.sleeves_ready, 1)
+	testing.expect_value(t, g.blanks, START_BLANKS)
+	testing.expect(t, save_ok(&g, size_of(Game)))
+	g.version = 1
+	testing.expect(t, !save_ok(&g, size_of(Game)))
 }

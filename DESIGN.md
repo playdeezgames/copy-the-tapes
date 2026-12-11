@@ -140,3 +140,16 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
 - HUD: the box, the order (shipped of wanted, and its pay), cash, the copier's state, what is held.
 - Picked by the agent, to check with the user: one title (no master swapping); nothing happens while the page
   is closed.
+
+### Supplies and the sleeve stack (December 11, 2026; the user's numbers)
+- The shop starts with 24 blank tapes, 20 flat sleeves and 10 flat boxes. Taking one from a pile uses it up;
+  putting one back returns it. An empty pile says to buy more at the order desk.
+- The catalogue's first three lines restock, always available: 12 blank tapes $6, 20 flat sleeves $5, 10 flat
+  boxes $5. The blurb line shows how many you have.
+- The sleeve table holds a stack of folded sleeves (up to 8, the agent's pick) beside one working spot. Sleeves
+  are folded one at a time in the working spot; each one finished joins the stack. A rewound copy brought to the
+  table goes into a sleeve off the stack, in the working spot, to be picked up.
+- Helpers use the same supplies: the operator loads blanks, the folders take flat sleeves and boxes, and they
+  stop when a pile is out. The sleever sleeves copies off the stack straight into the box.
+- `SAVE_VERSION` 3: the supply fields are appended to `Game`, so a version 2 save reads into the front of it
+  (a folded sleeve in it becomes one on the stack) and gets the starting supplies.
