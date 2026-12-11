@@ -43,8 +43,9 @@ draws, `memory.exports.press(cmd)` sends a command (0 forward, 1 back, 2/3 turn,
 ## Release and safety rules (from the vault's `Home.md`)
 
 - Never `git push` or ship unless the user says so ("push" means `git push`; "ship" means itch.io).
-- GitHub Pages is the default for this game; creating the GitHub repo, making it public and enabling Pages
-  are the user's call. There is no remote yet. `tools/pages.sh` builds `docs/` when the time comes.
+- GitHub Pages: the repo is public (https://github.com/playdeezgames/copy-the-tapes) and Pages serves `main`
+  `/docs` at https://playdeezgames.github.io/copy-the-tapes/ (since December 11, 2026). To update it, run
+  `tools/pages.sh`, commit `docs/`, and push only when the user says push.
 - itch.io: no page and no release booked. `tools/ship.sh` (TARGET `thegrumpygamedev/copy-the-tapes:html`)
   and the `shippit.sh` wrapper push only with `--push`, only on the user's "ship", after `ship_today` in
   Coxswain.
