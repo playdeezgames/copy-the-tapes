@@ -35,6 +35,10 @@ START_BLANKS :: 24
 START_SLEEVES :: 20
 START_BOXES :: 10
 SLEEVES_READY_MAX :: 8 // folded sleeves the sleeve table holds (provisional)
+SLEEVED_MAX :: 8 // sleeved copies stacked on the sleeve table (provisional)
+// Tapes carry several at a time, one kind at once (the user, December 11, 2026); CARRY_MAX is the agent's
+// pick, one for each copy deck.
+CARRY_MAX :: 4
 
 Station :: enum u8 {
 	None,
@@ -261,7 +265,7 @@ HELPER_UPGRADE := [Helper]Upgrade {
 }
 
 // SAVE_VERSION changes whenever Game's layout does, so an old save is not read into a new layout.
-SAVE_VERSION :: 3
+SAVE_VERSION :: 4
 
 Game :: struct {
 	version:         int,
@@ -303,10 +307,34 @@ Game :: struct {
 	flat_sleeves:    int,
 	flat_boxes:      int,
 	sleeves_ready:   int, // folded sleeves stacked on the sleeve table
+	// Version 4 (December 11, 2026).
+	held_n:          int, // how many of held are carried
+	sleeved_n:       int, // sleeved copies stacked on the sleeve table
 }
 
-// How many bytes a version 2 save holds: everything before the version 3 fields.
+// How many bytes older saves hold: everything before the fields their next version added.
 V2_SIZE :: int(offset_of(Game, blanks))
+V3_SIZE :: int(offset_of(Game, held_n))
+
+// Tapes stack in the hands; everything else is carried one at a time.
+stacks :: proc(h: Held) -> bool {return h == .Blank || h == .Copy || h == .Wound || h == .Sleeved}
+
+// Whether one more of kind can be picked up.
+can_take :: proc(g: ^Game, kind: Held) -> bool {
+	return g.held == .None || (g.held == kind && stacks(kind) && g.held_n < CARRY_MAX)
+}
+
+// Picks up one of kind (the caller has checked can_take).
+hold :: proc(g: ^Game, kind: Held) {
+	g.held = kind
+	g.held_n += 1
+}
+
+// Puts down one of what is held.
+drop_one :: proc(g: ^Game) {
+	g.held_n -= 1
+	if g.held_n <= 0 {g.held, g.held_n = .None, 0}
+}
 
 stock :: proc(g: ^Game, s: Supply) -> ^int {
 	switch s {
@@ -439,7 +467,7 @@ new_game :: proc() -> Game {
 reset_room :: proc(g: ^Game) {
 	g.px, g.pz = START_X, START_Z
 	g.facing = .North
-	g.held = .None
+	g.held, g.held_n = .None, 0
 	g.master_on_shelf = true
 	g.lines = {}
 	g.lines[0].master_at_end = true
@@ -510,6 +538,19 @@ HELD_NAMES := [Held]string {
 	.Flat_Box    = "a flat box",
 	.Full_Box    = "a full box",
 	.Wound       = "an unrewound copy",
+}
+
+HELD_PLURAL := #partial [Held]string {
+	.Blank   = "blank tapes",
+	.Copy    = "copies",
+	.Sleeved = "sleeved copies",
+	.Wound   = "unrewound copies",
+}
+
+// What the hands carry, for the HUD: "a copy" or "3 copies".
+held_text :: proc(g: ^Game, buf: []u8) -> string {
+	if g.held_n > 1 {return fmt.bprintf(buf, "%d %s", g.held_n, HELD_PLURAL[g.held])}
+	return HELD_NAMES[g.held]
 }
 
 step_toward :: proc(g: ^Game, d: Dir) {
@@ -603,33 +644,33 @@ action :: proc(g: ^Game) {
 
 // A pile of count: take one with empty hands, put one back.
 supply :: proc(g: ^Game, item: Held, count: ^int, wrong, out: string) {
-	if g.held == .None {
-		if count^ <= 0 {
-			refuse(g, out)
-			return
-		}
-		count^ -= 1
-		g.held = item
-		play(g, .Pick)
-	} else if g.held == item {
-		count^ += 1
-		g.held = .None
-		play(g, .Drop)
-	} else {
+	// Another one while there is one and room in the hands; otherwise one goes back.
+	switch {
+	case g.held != .None && g.held != item:
 		refuse(g, wrong)
+	case count^ > 0 && can_take(g, item):
+		count^ -= 1
+		hold(g, item)
+		play(g, .Pick)
+	case g.held == item:
+		count^ += 1
+		drop_one(g)
+		play(g, .Drop)
+	case:
+		refuse(g, out)
 	}
 }
 
 master_shelf :: proc(g: ^Game) {
 	if g.held == .Master {
 		g.master_on_shelf = true
-		g.held = .None
+		drop_one(g)
 		play(g, .Drop)
 	} else if g.held != .None {
 		refuse(g, "That shelf is for the master.")
 	} else if g.master_on_shelf {
 		g.master_on_shelf = false
-		g.held = .Master
+		hold(g, .Master)
 		play(g, .Pick)
 	} else {
 		refuse(g, "The master is not on its shelf.")
@@ -642,7 +683,7 @@ master_deck :: proc(g: ^Game, l: int) {
 		#partial switch g.held {
 		case .Master:
 			ln.master_in = true
-			g.held = .None
+			drop_one(g)
 			play(g, .Clunk)
 		case .None:
 			refuse(g, "The master deck is empty.")
@@ -667,7 +708,7 @@ master_deck :: proc(g: ^Game, l: int) {
 		refuse(g, "The master is in. Your hands are full.")
 	case:
 		ln.master_in = false
-		g.held = .Master
+		hold(g, .Master)
 		play(g, .Clunk)
 	}
 }
@@ -683,12 +724,12 @@ copy_deck :: proc(g: ^Game, l, d: int) {
 		#partial switch g.held {
 		case .Blank:
 			dk.tape = .Blank
-			g.held = .None
+			drop_one(g)
 			play(g, .Clunk)
 		case .Copy, .Wound:
 			dk.tape = .Copy
 			dk.at_end = g.held == .Wound
-			g.held = .None
+			drop_one(g)
 			play(g, .Clunk)
 		case .None:
 			refuse(g, "The copy deck is empty.")
@@ -704,20 +745,20 @@ copy_deck :: proc(g: ^Game, l, d: int) {
 		refuse(g, "It is recording.")
 	case dk.rewind > 0:
 		refuse(g, "It is rewinding.")
-	case dk.tape == .Copy && dk.at_end && rewinder_free(g) >= 0 && g.held == .None:
+	case dk.tape == .Copy && dk.at_end && rewinder_free(g) >= 0 && can_take(g, .Wound):
 		// With room in the rewinder the copy comes out as it is, and the deck is free at once.
 		dk.tape, dk.at_end = .Empty, false
-		g.held = .Wound
+		hold(g, .Wound)
 		play(g, .Clunk)
 	case dk.tape == .Copy && dk.at_end:
 		dk.rewind = rewind_seconds(g)
 		play(g, .Button)
-	case g.held != .None:
-		refuse(g, "The deck is full. Your hands are full.")
-	case:
-		g.held = .Blank if dk.tape == .Blank else .Copy
+	case can_take(g, .Blank if dk.tape == .Blank else .Copy):
+		hold(g, .Blank if dk.tape == .Blank else .Copy)
 		dk.tape = .Empty
 		play(g, .Clunk)
+	case:
+		refuse(g, "The deck is full. Your hands are full.")
 	}
 }
 
@@ -756,95 +797,104 @@ copy_button :: proc(g: ^Game, l: int) {
 
 rewinder :: proc(g: ^Game) {
 	n := rewinder_slots(g)
-	#partial switch g.held {
-	case .Wound:
+	if g.held == .Wound {
 		i := rewinder_free(g)
 		if i < 0 {
 			refuse(g, "The rewinder is full.")
 			return
 		}
 		g.rewinder[i] = {true, rewind_seconds(g)}
-		g.held = .None
+		drop_one(g)
 		play(g, .Clunk)
-	case .None:
-		busy := false
-		for i in 0 ..< n {
-			s := &g.rewinder[i]
-			if s.full && s.t == 0 {
-				s.full = false
-				g.held = .Copy
-				play(g, .Clunk)
-				return
-			}
-			if s.full {busy = true}
-		}
-		refuse(g, "It is rewinding." if busy else "The rewinder is empty.")
-	case .Copy:
-		refuse(g, "That one is rewound already.")
-	case:
-		refuse(g, "Only copies go in the rewinder.")
+		return
 	}
+	if !can_take(g, .Copy) {
+		refuse(g, "Your hands are full." if g.held == .Copy else "Only copies go in the rewinder.")
+		return
+	}
+	busy := false
+	for i in 0 ..< n {
+		s := &g.rewinder[i]
+		if s.full && s.t == 0 {
+			s.full = false
+			hold(g, .Copy)
+			play(g, .Clunk)
+			return
+		}
+		if s.full {busy = true}
+	}
+	refuse(g, "It is rewinding." if busy else "The rewinder is empty.")
 }
 
-// The sleeve table: one working spot (a sleeve being folded, or a sleeved copy) and a stack of folded
-// sleeves beside it. Sleeves are folded one at a time; each one finished joins the stack (the user,
-// December 11, 2026), and a copy brought to the table goes into the top one.
+// The sleeve table: a stack of folded sleeves, a stack of sleeved copies, and one working spot where a
+// flat sleeve is folded. Sleeves are folded one at a time; each one finished joins the folded stack. A
+// rewound copy brought to the table goes into a folded sleeve and onto the sleeved stack (the user,
+// December 11, 2026).
 sleeve_table :: proc(g: ^Game) {
-	switch g.sleeve {
-	case .Folded:
+	#partial switch g.sleeve {
+	case .Folded: // version 2 saves
 		g.sleeve, g.sleeves_ready = .Empty, g.sleeves_ready + 1
-		sleeve_table(g)
-	case .Empty:
-		#partial switch g.held {
-		case .Flat_Sleeve:
-			if g.sleeves_ready >= SLEEVES_READY_MAX {
-				refuse(g, "No room for another sleeve.")
-				return
-			}
-			g.sleeve, g.sleeve_folds = .Flat, 0
-			g.held = .None
-			play(g, .Drop)
-		case .Copy:
-			if g.sleeves_ready == 0 {
-				refuse(g, "Fold a sleeve for it first.")
-				return
-			}
-			g.sleeves_ready -= 1
-			g.sleeve = .Sleeved
-			g.held = .None
-			play(g, .Drop)
-		case .Sleeved:
-			g.sleeve = .Sleeved
-			g.held = .None
-			play(g, .Drop)
-		case .Wound:
-			refuse(g, "Rewind it first." if g.sleeves_ready > 0 else "Fold a sleeve for it first.")
-		case .Blank:
-			refuse(g, "That tape is blank. Copy it first.")
-		case .None:
-			if g.sleeves_ready > 0 {
-				refuse(g, "The sleeves are ready. Bring a rewound copy.")
-			} else {
-				refuse(g, "Bring a flat sleeve.")
-			}
+	case .Sleeved: // version 2 and 3 saves
+		g.sleeve, g.sleeved_n = .Empty, g.sleeved_n + 1
+	}
+	#partial switch g.held {
+	case .None:
+		switch {
+		case g.sleeve == .Flat:
+			fold_sleeve(g)
+			play(g, .Fold)
+		case g.sleeved_n > 0:
+			g.sleeved_n -= 1
+			hold(g, .Sleeved)
+			play(g, .Pick)
+		case g.sleeves_ready > 0:
+			refuse(g, "The sleeves are ready. Bring a rewound copy.")
 		case:
-			refuse(g, "That does not go on the sleeve table.")
+			refuse(g, "Bring a flat sleeve.")
 		}
-	case .Flat:
-		if g.held != .None {
-			refuse(g, "Your hands are full. Folding takes both.")
-			return
+	case .Flat_Sleeve:
+		switch {
+		case g.sleeve == .Flat:
+			refuse(g, "Finish folding this one first.")
+		case g.sleeves_ready >= SLEEVES_READY_MAX:
+			refuse(g, "No room for another sleeve.")
+		case:
+			g.sleeve, g.sleeve_folds = .Flat, 0
+			drop_one(g)
+			play(g, .Drop)
 		}
-		fold_sleeve(g)
-		play(g, .Fold)
+	case .Copy:
+		switch {
+		case g.sleeves_ready == 0:
+			refuse(g, "Fold a sleeve for it first.")
+		case g.sleeved_n >= SLEEVED_MAX:
+			refuse(g, "No room for another sleeved copy.")
+		case:
+			g.sleeves_ready -= 1
+			g.sleeved_n += 1
+			drop_one(g)
+			play(g, .Drop)
+		}
 	case .Sleeved:
-		if g.held != .None {
-			refuse(g, "Take the sleeved copy first." if g.held == .Copy || g.held == .Flat_Sleeve else "Your hands are full.")
-			return
+		// Another one while there is one and room in the hands; otherwise one goes back.
+		switch {
+		case g.sleeved_n > 0 && can_take(g, .Sleeved):
+			g.sleeved_n -= 1
+			hold(g, .Sleeved)
+			play(g, .Pick)
+		case g.sleeved_n < SLEEVED_MAX:
+			g.sleeved_n += 1
+			drop_one(g)
+			play(g, .Drop)
+		case:
+			refuse(g, "No room for another sleeved copy.")
 		}
-		g.sleeve = .Empty
-		g.held = .Sleeved
-		play(g, .Pick)
+	case .Wound:
+		refuse(g, "Rewind it first." if g.sleeves_ready > 0 else "Fold a sleeve for it first.")
+	case .Blank:
+		refuse(g, "That tape is blank. Copy it first.")
+	case:
+		refuse(g, "That does not go on the sleeve table.")
 	}
 }
 
@@ -863,12 +913,12 @@ box_table :: proc(g: ^Game) {
 		#partial switch g.held {
 		case .Flat_Box:
 			g.box, g.box_folds, g.box_tapes = .Flat, 0, 0
-			g.held = .None
+			drop_one(g)
 			play(g, .Drop)
 		case .Full_Box:
 			g.box = .Taped
 			g.box_tapes = BOX_TAPES
-			g.held = .None
+			drop_one(g)
 			play(g, .Drop)
 		case .None:
 			refuse(g, "Bring a flat box.")
@@ -898,7 +948,7 @@ box_table :: proc(g: ^Game) {
 		#partial switch g.held {
 		case .Sleeved:
 			g.box_tapes += 1
-			g.held = .None
+			drop_one(g)
 			play(g, .Drop)
 		case .Copy, .Wound:
 			refuse(g, "Sleeve it first.")
@@ -920,7 +970,7 @@ box_table :: proc(g: ^Game) {
 			return
 		}
 		g.box, g.box_tapes = .Empty, 0
-		g.held = .Full_Box
+		hold(g, .Full_Box)
 		play(g, .Pick)
 	}
 }
@@ -930,7 +980,7 @@ belt :: proc(g: ^Game) {
 	case g.belt > 0:
 		refuse(g, "The belt is busy.")
 	case g.held == .Full_Box:
-		g.held = .None
+		drop_one(g)
 		g.belt = BELT_SECONDS
 		play(g, .Belt)
 	case g.held == .None:
@@ -1152,15 +1202,15 @@ helper_act :: proc(g: ^Game, h: Helper) {
 		// fill, one copy waits sleeved on the table.
 		room := g.box == .Open && g.box_tapes < BOX_TAPES
 		switch {
-		case room && g.sleeve == .Sleeved:
-			g.sleeve = .Empty
+		case room && g.sleeved_n > 0:
+			g.sleeved_n -= 1
 			g.box_tapes += 1
 		case room && g.sleeves_ready > 0 && take_rewound_copy(g):
 			g.sleeves_ready -= 1
 			g.box_tapes += 1
-		case !room && g.sleeve == .Empty && g.sleeves_ready > 0 && take_rewound_copy(g):
+		case !room && g.sleeved_n < SLEEVED_MAX && g.sleeves_ready > 0 && take_rewound_copy(g):
 			g.sleeves_ready -= 1
-			g.sleeve = .Sleeved
+			g.sleeved_n += 1
 		}
 	case .Operator:
 		operate(g)
@@ -1297,16 +1347,11 @@ describe :: proc(g: ^Game) -> string {
 	case .Flat_Boxes:
 		return fmt.bprintf(b, "Flat boxes: %d.", g.flat_boxes) if g.flat_boxes > 0 else "Flat boxes: none. Buy more at the order desk."
 	case .Sleeve_Table:
-		ready := g.sleeves_ready
-		switch g.sleeve {
-		case .Empty, .Folded:
-			if ready == 0 {return "Sleeve table: empty."}
-			return fmt.bprintf(b, "Sleeve table: %d of %d sleeves ready.", ready, SLEEVES_READY_MAX)
-		case .Flat:
-			return fmt.bprintf(b, "Sleeve table: folding, %d of %d; %d ready.", g.sleeve_folds, SLEEVE_FOLDS, ready)
-		case .Sleeved:
-			return fmt.bprintf(b, "Sleeve table: a sleeved copy; %d ready.", ready)
+		if g.sleeve == .Flat {
+			return fmt.bprintf(b, "Sleeve table: folding, %d of %d. %d ready, %d sleeved.", g.sleeve_folds, SLEEVE_FOLDS, g.sleeves_ready, g.sleeved_n)
 		}
+		if g.sleeves_ready == 0 && g.sleeved_n == 0 {return "Sleeve table: empty."}
+		return fmt.bprintf(b, "Sleeve table: %d sleeves ready, %d sleeved copies.", g.sleeves_ready, g.sleeved_n)
 	case .Box_Table:
 		switch g.box {
 		case .Empty:
@@ -1349,9 +1394,16 @@ save_ok :: proc(g: ^Game, n: int) -> bool {
 	switch {
 	case n == size_of(Game) && g.version == SAVE_VERSION:
 		return true
-	case n == V2_SIZE && g.version == 2:
+	case n == V2_SIZE && g.version == 2, n == V3_SIZE && g.version == 3:
 		g.version = SAVE_VERSION
-		if g.sleeve == .Folded {g.sleeve, g.sleeves_ready = .Empty, 1}
+		// What the working spot held now lives on the stacks, and the hands carry a count.
+		#partial switch g.sleeve {
+		case .Folded:
+			g.sleeve, g.sleeves_ready = .Empty, g.sleeves_ready + 1
+		case .Sleeved:
+			g.sleeve, g.sleeved_n = .Empty, g.sleeved_n + 1
+		}
+		g.held_n = 0 if g.held == .None else 1
 		return true
 	}
 	return false

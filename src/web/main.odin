@@ -139,7 +139,7 @@ qa_last_tape :: proc "c" () {
 	context = ctx
 	state.phase = .Play
 	state.box, state.box_tapes = .Open, game.BOX_TAPES - 1
-	state.held = .Sleeved
+	state.held, state.held_n = .Sleeved, 1
 	state.px, state.pz, state.facing = game.GRID_W - 2, 3, .East
 	draw()
 }
@@ -152,7 +152,7 @@ qa_fold :: proc "c" (which, n, copies: i32) {
 	context = ctx
 	g := &state
 	g.phase = .Play
-	g.held = .None
+	g.held, g.held_n = .None, 0
 	if which == 0 {
 		g.px, g.pz, g.facing = 1, 4, .West
 		if n >= game.SLEEVE_FOLDS {g.sleeve, g.sleeves_ready = .Empty, max(g.sleeves_ready, 1)} else {g.sleeve, g.sleeve_folds = .Flat, int(n)}
@@ -1004,10 +1004,12 @@ draw_cell :: proc(x, z: int) {
 		for i in 0 ..< pile(g.flat_boxes, 5) {sheet({c.x, c.y + 0.004 + f32(i) * 0.014, c.z}, BOX_Y + FLAP, BOX_Z + BOX_X, 1, CARD)}
 	case .Sleeve_Table:
 		c := table(x, z, hi(faced, FURNITURE))
-		// The stack of folded sleeves on the north half, the working spot on the south half.
+		// At the back (by the wall), folded sleeves to the north and sleeved copies to the south; the
+		// working spot, where a flat sleeve is folded, at the front.
 		ready := g.sleeves_ready - (1 if sleeve_finishing else 0)
-		for i in 0 ..< ready {sleeve_on({c.x, c.y + f32(i) * (SLEEVE_H + 0.003), c.z - 0.2}, game.SLEEVE_FOLDS, false)}
-		if g.sleeve != .Empty || sleeve_finishing {sleeve_on({c.x, c.y, c.z + 0.2}, sleeve_shown, g.sleeve == .Sleeved)}
+		for i in 0 ..< ready {sleeve_on({c.x - 0.25, c.y + f32(i) * (SLEEVE_H + 0.003), c.z - 0.2}, game.SLEEVE_FOLDS, false)}
+		for i in 0 ..< g.sleeved_n {sleeve_on({c.x - 0.25, c.y + f32(i) * (SLEEVE_H + 0.003), c.z + 0.2}, game.SLEEVE_FOLDS, true)}
+		if g.sleeve == .Flat || sleeve_finishing {sleeve_on({c.x + 0.2, c.y, c.z}, sleeve_shown, false)}
 	case .Box_Table:
 		c := table(x, z, hi(faced, FURNITURE))
 		little_box_on(c)
@@ -1029,7 +1031,7 @@ draw_helpers :: proc(x, z: int) {
 	fx, fz := f32(x), f32(z)
 	if x == 1 && z == 4 {
 		if game.has(g, .Sleeve_Folder) {helper_figure(fx + 0.25, fz + 0.12, .West, g.sleeve == .Flat)}
-		if game.has(g, .Sleever) {helper_figure(fx + 0.25, fz + 0.88, .West, g.sleeve == .Sleeved || g.sleeves_ready > 0)}
+		if game.has(g, .Sleever) {helper_figure(fx + 0.25, fz + 0.88, .West, g.sleeved_n > 0 || g.sleeves_ready > 0)}
 	}
 	if x == game.GRID_W - 2 && z == 3 {
 		if game.has(g, .Box_Folder) {helper_figure(fx + 0.75, fz + 0.12, .East, g.box == .Flat)}
@@ -1084,11 +1086,17 @@ draw_held :: proc() {
 	case .Master:
 		cb({-0.16, -0.5, 0.75}, {0.16, -0.46, 0.93}, MASTER)
 	case .Blank, .Copy, .Wound:
-		cb({-0.16, -0.5, 0.75}, {0.16, -0.46, 0.93}, TAPE)
+		for i in 0 ..< state.held_n {
+			y := f32(i) * 0.045
+			cb({-0.16, -0.5 + y, 0.75}, {0.16, -0.46 + y, 0.93}, TAPE)
+		}
 	case .Flat_Sleeve:
 		cb({-0.28, -0.5, 0.75}, {0.28, -0.497, 0.95}, CARD)
 	case .Sleeved:
-		cb({-0.17, -0.5, 0.75}, {0.17, -0.45, 0.94}, CARD)
+		for i in 0 ..< state.held_n {
+			y := f32(i) * 0.055
+			cb({-0.17, -0.5 + y, 0.75}, {0.17, -0.45 + y, 0.94}, CARD)
+		}
 	case .Flat_Box:
 		cb({-0.4, -0.55, 0.8}, {0.4, -0.545, 1.3}, CARD)
 	case .Full_Box:
@@ -1166,7 +1174,11 @@ draw_hud :: proc() {
 	}
 	text(4, 20, copier, HILITE if busy else DIM)
 	hbuf: [32]u8
-	if g.held != .None {text(W - 4 - 5 * 18, 20, fmt.bprintf(hbuf[:], "HOLDING %s", game.HELD_NAMES[g.held]), DIM)}
+	if g.held != .None {
+		tbuf: [32]u8
+		h := fmt.bprintf(hbuf[:], "HOLDING %s", game.held_text(g, tbuf[:]))
+		text(W - 4 - 5 * f32(len(h)), 20, h, DIM)
+	}
 	draw_held()
 	if g.shop {
 		draw_shop()

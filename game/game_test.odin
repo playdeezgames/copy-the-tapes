@@ -183,8 +183,10 @@ blank_cannot_be_sleeved_and_folding_needs_empty_hands :: proc(t: ^testing.T) {
 	press(&g, .Action) // hands full
 	testing.expect_value(t, g.sleeve_folds, 0)
 	go(t, &g, .Blanks)
-	press(&g, .Action) // put it back
+	g.blanks = 0
+	press(&g, .Action) // nothing more to take, so it goes back
 	testing.expect_value(t, g.held, Held.None)
+	testing.expect_value(t, g.blanks, 1)
 	go(t, &g, .Sleeve_Table)
 	for _ in 0 ..< SLEEVE_FOLDS {press(&g, .Action)}
 	testing.expect_value(t, g.sleeve, Sleeve_State.Empty)
@@ -403,7 +405,7 @@ rewinder_frees_the_deck :: proc(t: ^testing.T) {
 	press(&g, .Action)
 	testing.expect_value(t, g.held, Held.Copy)
 	// With the rewinder full, a copy at its end rewinds in its deck as before.
-	g.held = .None
+	g.held, g.held_n = .None, 0
 	g.rewinder[0] = {true, 1}
 	g.lines[0].decks[0] = {tape = .Copy, at_end = true}
 	go(t, &g, .Copy_Deck)
@@ -469,7 +471,7 @@ supplies_run_out_and_restock :: proc(t: ^testing.T) {
 	press(&g, .Action) // back on the shelf
 	testing.expect_value(t, g.blanks, 1)
 	press(&g, .Action)
-	g.held = .None // used
+	g.held, g.held_n = .None, 0 // used
 	press(&g, .Action)
 	testing.expect_value(t, g.held, Held.None)
 	testing.expect_value(t, g.message, "Out of blank tapes. Buy more at the order desk.")
@@ -507,14 +509,14 @@ sleeve_table_stacks_sleeves :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, g.sleeves_ready, 3)
 	testing.expect_value(t, g.flat_sleeves, START_SLEEVES - 3)
-	g.held = .Copy
+	g.held, g.held_n = .Copy, 1
 	press(&g, .Action)
-	testing.expect_value(t, g.sleeve, Sleeve_State.Sleeved)
+	testing.expect_value(t, g.sleeved_n, 1)
 	testing.expect_value(t, g.sleeves_ready, 2)
 	press(&g, .Action)
 	testing.expect_value(t, g.held, Held.Sleeved)
 	// The stack is full at SLEEVES_READY_MAX.
-	g.held, g.sleeves_ready = .Flat_Sleeve, SLEEVES_READY_MAX
+	g.held, g.held_n, g.sleeves_ready = .Flat_Sleeve, 1, SLEEVES_READY_MAX
 	press(&g, .Action)
 	testing.expect_value(t, g.message, "No room for another sleeve.")
 	testing.expect_value(t, g.held, Held.Flat_Sleeve)
@@ -530,7 +532,59 @@ version_2_save_reads_with_new_supplies :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.sleeve, Sleeve_State.Empty)
 	testing.expect_value(t, g.sleeves_ready, 1)
 	testing.expect_value(t, g.blanks, START_BLANKS)
+	// A version 3 save: a sleeved copy in the working spot joins the sleeved stack; the hands get a count.
+	g.version, g.sleeve, g.held, g.held_n = 3, .Sleeved, .Copy, 0
+	testing.expect(t, save_ok(&g, V3_SIZE))
+	testing.expect_value(t, g.sleeved_n, 1)
+	testing.expect_value(t, g.held_n, 1)
 	testing.expect(t, save_ok(&g, size_of(Game)))
 	g.version = 1
 	testing.expect(t, !save_ok(&g, size_of(Game)))
+}
+
+@(test)
+carry_several_tapes :: proc(t: ^testing.T) {
+	g := playing()
+	g.owned += {.Deck_2, .Deck_3}
+	go(t, &g, .Blanks)
+	for _ in 0 ..< CARRY_MAX + 1 {press(&g, .Action)}
+	// The fifth press, with full hands, put one back.
+	testing.expect_value(t, g.held_n, CARRY_MAX - 1)
+	testing.expect_value(t, g.blanks, START_BLANKS - (CARRY_MAX - 1))
+	for d in 0 ..< 3 {
+		go(t, &g, .Copy_Deck, 0, d)
+		press(&g, .Action)
+	}
+	testing.expect_value(t, g.held, Held.None)
+	testing.expect_value(t, g.lines[0].decks[2].tape, Deck_Tape.Blank)
+	// Copies come out onto each other, and go into sleeves one press each.
+	for d in 0 ..< 3 {g.lines[0].decks[d] = {tape = .Copy}}
+	for d in 0 ..< 3 {
+		go(t, &g, .Copy_Deck, 0, d)
+		press(&g, .Action)
+	}
+	testing.expect_value(t, g.held, Held.Copy)
+	testing.expect_value(t, g.held_n, 3)
+	g.sleeves_ready = 2
+	go(t, &g, .Sleeve_Table)
+	for _ in 0 ..< 3 {press(&g, .Action)}
+	testing.expect_value(t, g.message, "Fold a sleeve for it first.")
+	testing.expect_value(t, g.sleeved_n, 2)
+	testing.expect_value(t, g.held_n, 1)
+	// The last copy goes back in a deck; then both sleeved copies come up together.
+	go(t, &g, .Copy_Deck, 0, 0)
+	press(&g, .Action)
+	go(t, &g, .Sleeve_Table)
+	press(&g, .Action)
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.Sleeved)
+	testing.expect_value(t, g.held_n, 2)
+	press(&g, .Action) // none left to take: one goes back
+	testing.expect_value(t, g.held_n, 1)
+	testing.expect_value(t, g.sleeved_n, 1)
+	g.box, g.box_tapes = .Open, 0
+	go(t, &g, .Box_Table)
+	press(&g, .Action)
+	testing.expect_value(t, g.box_tapes, 1)
+	testing.expect_value(t, g.held, Held.None)
 }

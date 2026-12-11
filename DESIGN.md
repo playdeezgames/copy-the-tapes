@@ -153,3 +153,14 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
   stop when a pile is out. The sleever sleeves copies off the stack straight into the box.
 - `SAVE_VERSION` 3: the supply fields are appended to `Game`, so a version 2 save reads into the front of it
   (a folded sleeve in it becomes one on the stack) and gets the starting supplies.
+
+### Carrying several tapes; the sleeved stack (December 11, 2026; the user's request)
+- Blank tapes, copies, unrewound copies and sleeved copies stack in the hands, one kind at a time, up to 4 (the
+  agent's pick: one for each copy deck). Everything else is carried one at a time. The HUD shows the count.
+- Each press moves one tape. At a pile (or the sleeved stack), a press takes another while there is one and room
+  in the hands; otherwise it puts one back.
+- The sleeve table has three places: folded sleeves (up to 8) and sleeved copies (up to 8) stacked at the back,
+  and the working spot in front where a flat sleeve is folded. A copy brought to the table goes into a folded
+  sleeve and onto the sleeved stack, as long as a folded sleeve is there.
+- `SAVE_VERSION` 4 appends `held_n` and `sleeved_n`; version 2 and 3 saves carry over (a sleeved copy in the
+  working spot joins the sleeved stack).
