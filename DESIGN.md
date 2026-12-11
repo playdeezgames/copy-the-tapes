@@ -43,3 +43,12 @@
   faced station and what pressing does, or the last message.
 - Copies made and boxes shipped are kept in `localStorage`; the room itself starts fresh each visit.
 - Sounds: step, bump, pick, drop, deck clunk, button, rewound, copied chime, fold, tape, belt.
+
+## The user's findings
+
+- December 11, 2026: "the outgoing conveyor belt looks jank". It was a flat sheet with no frame or legs, and
+  through a hole the full width of its cell the belt could be seen carrying on into empty space. Fixed the
+  same day: a framed conveyor on four legs with rollers, through a hole just big enough for it and a box,
+  into a short dark tunnel with a strip curtain; the riding box is cut at the wall so each half is drawn in
+  its own pass. Also fixed then: with the player's back to a wall the camera (0.7 of a cell back) stood
+  outside the room and the wall blacked out the view; walls are now drawn only from inside the room.

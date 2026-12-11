@@ -457,45 +457,79 @@ control_face :: proc(x: int) {
 	}
 }
 
-BELT_Y :: 0.7
+// The belt: a framed conveyor on legs that runs out through a hole in the east wall, just big enough
+// for it and a box, into a short dark tunnel with a strip curtain across the hole.
+BELT_Y :: 0.7 // the belt's top
+BELT_FRAME :: 0.55 // the frame's underside
 BELT_Z0 :: 4.2
 BELT_Z1 :: 4.8
-BELT_END :: 8.0
-HOLE_LO :: 0.55
-HOLE_HI :: 1.1
+HOLE_Z0 :: 4.14
+HOLE_Z1 :: 4.86
+HOLE_LO :: 0.5
+HOLE_HI :: 1.12
+TUNNEL :: 0.6 // how far the tunnel goes past the wall
+BOX_GONE :: 0.15 // a box is out of sight this far into the tunnel
 
-belt_x0 :: proc() -> f32 {return f32(game.GRID_W - 1) + 0.05}
+wall_x :: proc() -> f32 {return f32(game.GRID_W)}
 
-belt_part :: proc(xa, xb: f32, rgb: u32) {
-	top := [4]V3{{xa, BELT_Y, BELT_Z0}, {xb, BELT_Y, BELT_Z0}, {xb, BELT_Y, BELT_Z1}, {xa, BELT_Y, BELT_Z1}}
-	draw_world_poly(top[:], 1, rgb)
-	side := [4]V3{{xa, BELT_Y - 0.15, BELT_Z1}, {xb, BELT_Y - 0.15, BELT_Z1}, {xb, BELT_Y, BELT_Z1}, {xa, BELT_Y, BELT_Z1}}
-	draw_world_poly(side[:], 1, rgb)
+belt_frame :: proc(xa, xb: f32, rgb: u32) {
+	draw_world_box({xa, BELT_FRAME, BELT_Z0}, {xb, BELT_Y, BELT_Z1}, 1, rgb)
 	// Rollers, which creep along while a box rides out.
 	phase := math.mod(anim * 0.8, 0.2) if state.belt > 0 else 0
-	for r := xa + phase; r < xb; r += 0.2 {
-		draw_world_line({r, BELT_Y + 0.002, BELT_Z0}, {r, BELT_Y + 0.002, BELT_Z1}, MACHINE_DIM)
+	for r := xa + 0.05 + phase; r < xb - 0.02; r += 0.2 {
+		draw_world_line({r, BELT_Y + 0.002, BELT_Z0 + 0.03}, {r, BELT_Y + 0.002, BELT_Z1 - 0.03}, MACHINE_DIM)
 	}
 }
 
 riding_box_x :: proc() -> f32 {
 	t := 1 - state.belt / game.BELT_SECONDS
-	return f32(game.GRID_W - 1) + 0.5 + t * (BELT_END - f32(game.GRID_W - 1) - 0.3)
+	start := f32(game.GRID_W - 1) + 0.5
+	return start + t * (wall_x() + BOX_GONE + BOX_Z / 2 - start)
 }
 
-draw_riding_box :: proc() {
-	g := &state
-	bx := riding_box_x()
-	c := V3{bx, BELT_Y, (BELT_Z0 + BELT_Z1) / 2}
-	box_on(c, BOX_Z, BOX_Y, BOX_X, 1, CARD)
-	_ = g
+// The riding box from x a to x b of its length, cut at the wall so each side is drawn in its own pass.
+riding_box_part :: proc(a, b: f32) {
+	if b - a < 0.002 {return}
+	draw_world_box({a, BELT_Y, (BELT_Z0 + BELT_Z1) / 2 - BOX_X / 2}, {b, BELT_Y + BOX_Y, (BELT_Z0 + BELT_Z1) / 2 + BOX_X / 2}, 1, CARD)
 }
 
-// What lies beyond the east wall, seen through the belt's hole: drawn before the room.
+// The tunnel behind the hole and whatever of the belt and box is in it: drawn before the room.
 draw_outside :: proc() {
-	wall_x := f32(game.GRID_W)
-	belt_part(wall_x, BELT_END, MACHINE)
-	if state.belt > 0 && riding_box_x() > wall_x + 0.15 {draw_riding_box()}
+	wx := wall_x()
+	end := wx + TUNNEL
+	back := [4]V3{{end, HOLE_LO, HOLE_Z0}, {end, HOLE_LO, HOLE_Z1}, {end, HOLE_HI, HOLE_Z1}, {end, HOLE_HI, HOLE_Z0}}
+	draw_world_poly(back[:], 1, FLOOR_LINE)
+	for z in ([2]f32{HOLE_Z0, HOLE_Z1}) {
+		side := [4]V3{{wx, HOLE_LO, z}, {end, HOLE_LO, z}, {end, HOLE_HI, z}, {wx, HOLE_HI, z}}
+		draw_world_poly(side[:], 1, FLOOR_LINE)
+	}
+	top := [4]V3{{wx, HOLE_HI, HOLE_Z0}, {end, HOLE_HI, HOLE_Z0}, {end, HOLE_HI, HOLE_Z1}, {wx, HOLE_HI, HOLE_Z1}}
+	draw_world_poly(top[:], 1, FLOOR_LINE)
+	belt_frame(wx, end, MACHINE_DIM)
+	if state.belt > 0 {
+		bx := riding_box_x()
+		riding_box_part(max(bx - BOX_Z / 2, wx), min(bx + BOX_Z / 2, end))
+	}
+}
+
+// The belt's own cell: the frame and legs, the part of a riding box still in the room, the curtain.
+draw_belt_cell :: proc(x: int, rgb: u32) {
+	x0 := f32(x) + 0.05
+	wx := wall_x()
+	for lx in ([2]f32{x0 + 0.08, wx - 0.08}) {
+		for lz in ([2]f32{BELT_Z0 + 0.05, BELT_Z1 - 0.05}) {
+			draw_world_line({lx, 0, lz}, {lx, BELT_FRAME, lz}, rgb)
+		}
+	}
+	belt_frame(x0, wx, rgb)
+	if state.belt > 0 {
+		bx := riding_box_x()
+		riding_box_part(bx - BOX_Z / 2, min(bx + BOX_Z / 2, wx))
+	}
+	// Strips hanging in the hole, the lower half cut away where the belt is.
+	for z: f32 = HOLE_Z0 + 0.06; z < HOLE_Z1; z += 0.09 {
+		draw_world_line({wx, HOLE_HI, z}, {wx, BELT_Y + BOX_Y + 0.03, z}, MACHINE_DIM)
+	}
 }
 
 // --- The scene -------------------------------------------------------------------------------
@@ -528,6 +562,18 @@ draw_wall :: proc(x, z: int, d: game.Dir, y0, y1: f32, rgb: u32) {
 	case .East:
 		a, b = {fx + 1, fz}, {fx + 1, fz + 1}
 	}
+	// Walls are seen only from inside the room. The camera stands behind the player, so with the player's
+	// back to a wall it is outside that wall, and drawing it would black out the whole view.
+	switch d {
+	case .North:
+		if cam.pos.z < a[1] {return}
+	case .South:
+		if cam.pos.z > a[1] {return}
+	case .West:
+		if cam.pos.x < a[0] {return}
+	case .East:
+		if cam.pos.x > a[0] {return}
+	}
 	q := [4]V3{{a[0], y0, a[1]}, {b[0], y0, b[1]}, {b[0], y1, b[1]}, {a[0], y1, a[1]}}
 	draw_world_poly(q[:], 1, rgb)
 }
@@ -538,12 +584,18 @@ draw_cell :: proc(x, z: int) {
 	for d in game.Dir {
 		if game.in_room(x + game.DIR_DX[d], z + game.DIR_DZ[d]) {continue}
 		if st == .Belt && d == .East {
-			// The hole the belt runs out through.
-			draw_wall(x, z, d, 0, HOLE_LO, WALL_LINE)
-			draw_wall(x, z, d, HOLE_HI, WALL_H, WALL_LINE)
-			fx := f32(x + 1)
-			draw_world_line({fx, HOLE_LO, f32(z)}, {fx, HOLE_HI, f32(z)}, WALL_LINE)
-			draw_world_line({fx, HOLE_LO, f32(z + 1)}, {fx, HOLE_HI, f32(z + 1)}, WALL_LINE)
+			// The wall around the belt's hole: below, above, and either side of it.
+			fx, fz := f32(x + 1), f32(z)
+			pieces := [4][4]f32 {
+				{fz, fz + 1, 0, HOLE_LO},
+				{fz, fz + 1, HOLE_HI, WALL_H},
+				{fz, HOLE_Z0, HOLE_LO, HOLE_HI},
+				{HOLE_Z1, fz + 1, HOLE_LO, HOLE_HI},
+			}
+			for p in pieces {
+				q := [4]V3{{fx, p[2], p[0]}, {fx, p[2], p[1]}, {fx, p[3], p[1]}, {fx, p[3], p[0]}}
+				draw_world_poly(q[:], 1, WALL_LINE)
+			}
 		} else {
 			draw_wall(x, z, d, 0, WALL_H, WALL_LINE)
 		}
@@ -589,8 +641,7 @@ draw_cell :: proc(x, z: int) {
 		c := table(x, z, hi(faced, FURNITURE))
 		little_box_on(c)
 	case .Belt:
-		belt_part(belt_x0(), f32(x + 1), hi(faced, MACHINE))
-		if g.belt > 0 && riding_box_x() <= f32(x + 1) + 0.15 {draw_riding_box()}
+		draw_belt_cell(x, hi(faced, MACHINE))
 	}
 }
 
