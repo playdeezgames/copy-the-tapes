@@ -393,6 +393,8 @@ FLAP :: 0.17 // a little box's top flaps
 
 sleeve_shown: f32 // 0 flat .. SLEEVE_FOLDS folded
 box_shown: f32 // 0 flat .. BOX_FOLDS open .. BOX_FOLDS + 1 closed
+sleeve_was: game.Sleeve_State // the tables' states last frame, to tell a finished thing set down
+box_was: game.Box_State
 
 ease_folds :: proc(dt: f32) {
 	g := &state
@@ -414,15 +416,18 @@ ease_folds :: proc(dt: f32) {
 	case .Closed, .Taped:
 		bt = game.BOX_FOLDS + 1
 	}
-	ease :: proc(shown: ^f32, target, dt: f32) {
-		if target < 0 || target < shown^ - 0.01 {
-			shown^ = max(target, 0) // a new one: no folding backwards
+	ease :: proc(shown: ^f32, target, dt: f32, arrived: bool) {
+		if target < 0 || target < shown^ - 0.01 || arrived {
+			shown^ = max(target, 0) // a new one: no folding backwards; one set down already done shows done
 		} else {
 			shown^ = min(target, shown^ + dt * FOLD_SPEED)
 		}
 	}
-	ease(&sleeve_shown, st, dt)
-	ease(&box_shown, bt, dt)
+	// A sleeved copy or a full box put back on an empty table arrives finished: no refolding (the user's
+	// finding, December 11, 2026).
+	ease(&sleeve_shown, st, dt, sleeve_was == .Empty && g.sleeve == .Sleeved)
+	ease(&box_shown, bt, dt, box_was == .Empty && g.box == .Taped)
+	sleeve_was, box_was = g.sleeve, g.box
 }
 
 // Quads collected for one item and drawn far to near.
