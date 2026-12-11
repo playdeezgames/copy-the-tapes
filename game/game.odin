@@ -644,20 +644,22 @@ action :: proc(g: ^Game) {
 
 // A pile of count: take one with empty hands, put one back.
 supply :: proc(g: ^Game, item: Held, count: ^int, wrong, out: string) {
-	// Another one while there is one and room in the hands; otherwise one goes back.
+	// Empty hands take as many as they can carry; holding the pile's kind, each press puts one back (the
+	// user's pick, December 11, 2026, after taking-one-more left no way to empty the hands).
 	switch {
-	case g.held != .None && g.held != item:
-		refuse(g, wrong)
-	case count^ > 0 && can_take(g, item):
-		count^ -= 1
-		hold(g, item)
-		play(g, .Pick)
 	case g.held == item:
 		count^ += 1
 		drop_one(g)
 		play(g, .Drop)
-	case:
+	case g.held != .None:
+		refuse(g, wrong)
+	case count^ <= 0:
 		refuse(g, out)
+	case:
+		n := min(count^, CARRY_MAX if stacks(item) else 1)
+		count^ -= n
+		g.held, g.held_n = item, n
+		play(g, .Pick)
 	}
 }
 
@@ -844,8 +846,9 @@ sleeve_table :: proc(g: ^Game) {
 			fold_sleeve(g)
 			play(g, .Fold)
 		case g.sleeved_n > 0:
-			g.sleeved_n -= 1
-			hold(g, .Sleeved)
+			n := min(g.sleeved_n, CARRY_MAX)
+			g.sleeved_n -= n
+			g.held, g.held_n = .Sleeved, n
 			play(g, .Pick)
 		case g.sleeves_ready > 0:
 			refuse(g, "The sleeves are ready. Bring a rewound copy.")
@@ -876,12 +879,8 @@ sleeve_table :: proc(g: ^Game) {
 			play(g, .Drop)
 		}
 	case .Sleeved:
-		// Another one while there is one and room in the hands; otherwise one goes back.
+		// Each press puts one back, as at the supply piles.
 		switch {
-		case g.sleeved_n > 0 && can_take(g, .Sleeved):
-			g.sleeved_n -= 1
-			hold(g, .Sleeved)
-			play(g, .Pick)
 		case g.sleeved_n < SLEEVED_MAX:
 			g.sleeved_n += 1
 			drop_one(g)

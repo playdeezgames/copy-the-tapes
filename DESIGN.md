@@ -157,8 +157,9 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
 ### Carrying several tapes; the sleeved stack (December 11, 2026; the user's request)
 - Blank tapes, copies, unrewound copies and sleeved copies stack in the hands, one kind at a time, up to 4 (the
   agent's pick: one for each copy deck). Everything else is carried one at a time. The HUD shows the count.
-- Each press moves one tape. At a pile (or the sleeved stack), a press takes another while there is one and room
-  in the hands; otherwise it puts one back.
+- Each press moves one tape, except picking up: at a pile (or the sleeved stack), empty hands take as many as
+  they can carry, and holding that kind, each press puts one back (the user's pick, December 11, 2026; the first
+  rule, take another while there is room, left the user holding blanks with no way to put them down).
 - The sleeve table has three places: folded sleeves (up to 8) and sleeved copies (up to 8) stacked at the back,
   and the working spot in front where a flat sleeve is folded. A copy brought to the table goes into a folded
   sleeve and onto the sleeved stack, as long as a folded sleeve is there.

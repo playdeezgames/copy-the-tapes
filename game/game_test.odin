@@ -183,10 +183,9 @@ blank_cannot_be_sleeved_and_folding_needs_empty_hands :: proc(t: ^testing.T) {
 	press(&g, .Action) // hands full
 	testing.expect_value(t, g.sleeve_folds, 0)
 	go(t, &g, .Blanks)
-	g.blanks = 0
-	press(&g, .Action) // nothing more to take, so it goes back
+	for g.held != .None {press(&g, .Action)} // they go back, one a press
 	testing.expect_value(t, g.held, Held.None)
-	testing.expect_value(t, g.blanks, 1)
+	testing.expect_value(t, g.blanks, START_BLANKS)
 	go(t, &g, .Sleeve_Table)
 	for _ in 0 ..< SLEEVE_FOLDS {press(&g, .Action)}
 	testing.expect_value(t, g.sleeve, Sleeve_State.Empty)
@@ -242,6 +241,7 @@ scripted_player_ships_a_box :: proc(t: ^testing.T) {
 	for i in 0 ..< BOX_TAPES {
 		go(t, &g, .Blanks)
 		press(&g, .Action)
+		for g.held_n > 1 {press(&g, .Action)} // one deck: keep one
 		go(t, &g, .Copy_Deck)
 		press(&g, .Action)
 		go(t, &g, .Copy_Button)
@@ -467,6 +467,7 @@ supplies_run_out_and_restock :: proc(t: ^testing.T) {
 	go(t, &g, .Blanks)
 	press(&g, .Action)
 	testing.expect_value(t, g.held, Held.Blank)
+	testing.expect_value(t, g.held_n, 1) // all there was
 	testing.expect_value(t, g.blanks, 0)
 	press(&g, .Action) // back on the shelf
 	testing.expect_value(t, g.blanks, 1)
@@ -547,8 +548,9 @@ carry_several_tapes :: proc(t: ^testing.T) {
 	g := playing()
 	g.owned += {.Deck_2, .Deck_3}
 	go(t, &g, .Blanks)
-	for _ in 0 ..< CARRY_MAX + 1 {press(&g, .Action)}
-	// The fifth press, with full hands, put one back.
+	press(&g, .Action) // empty hands take all they can carry
+	testing.expect_value(t, g.held_n, CARRY_MAX)
+	press(&g, .Action) // holding blanks, a press puts one back
 	testing.expect_value(t, g.held_n, CARRY_MAX - 1)
 	testing.expect_value(t, g.blanks, START_BLANKS - (CARRY_MAX - 1))
 	for d in 0 ..< 3 {
@@ -576,12 +578,18 @@ carry_several_tapes :: proc(t: ^testing.T) {
 	press(&g, .Action)
 	go(t, &g, .Sleeve_Table)
 	press(&g, .Action)
-	press(&g, .Action)
 	testing.expect_value(t, g.held, Held.Sleeved)
 	testing.expect_value(t, g.held_n, 2)
-	press(&g, .Action) // none left to take: one goes back
+	press(&g, .Action) // one goes back
 	testing.expect_value(t, g.held_n, 1)
 	testing.expect_value(t, g.sleeved_n, 1)
+	// The stuck case the user found: blanks in hand, every deck holding a copy. The shelf takes them back.
+	g.held, g.held_n = .Blank, 2
+	go(t, &g, .Blanks)
+	press(&g, .Action)
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.None)
+	g.held, g.held_n = .Sleeved, 1
 	g.box, g.box_tapes = .Open, 0
 	go(t, &g, .Box_Table)
 	press(&g, .Action)
