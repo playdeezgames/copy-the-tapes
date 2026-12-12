@@ -494,8 +494,11 @@ spot_at :: proc(g: ^Game, x, z: int) -> Spot {
 		return {st = .Sleeve_Table}
 	case x == 0 && z == 5:
 		return {st = .Order_Desk}
-	case x == GRID_W - 1 && z == 1:
-		return {st = .Cleaners} // by the copy decks; (0, 1) is the only way to the master's shelf
+	case x == 2 && z == GRID_D - 1:
+		// On the south wall by the order desk (free-standing once the back room opens). Every wall cell
+		// is taken, and (0, 1) and (GRID_W - 1, 1) are the only ways to the master's shelf and the fourth
+		// copy deck (both walled in by earlier spots, December 12, 2026).
+		return {st = .Cleaners}
 	case x == GRID_W - 1 && z == 2:
 		return {st = .Flat_Boxes}
 	case x == GRID_W - 1 && z == 3:
@@ -1215,6 +1218,10 @@ buy_master :: proc(g: ^Game) {
 	switch {
 	case g.master_on_shelf:
 		refuse(g, "A master is on the shelf already.")
+	case g.held == .Master:
+		// Found by the soak test (December 12, 2026): bought while holding one, the new master took the
+		// shelf and the held one had nowhere to go.
+		refuse(g, "Put down the master you are holding first.")
 	case g.cash < p:
 		refuse(g, "Not enough cash.")
 	case:

@@ -178,13 +178,27 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
   a box per level; it costs $150, then 8/5 of the last each time ($240, $384, $614 ...).
 - **Dirty heads.** A copy deck records 24 copies, then its heads are dirty: a red lamp lights by its window,
   it takes no blank, and COPY leaves it out ("The heads are dirty. Run a cleaning tape."). **Cleaning tapes**
-  are a supply, 3 for $6, none to start, on a shelf on the east wall by the copy decks (the west cell there is
-  the only way to the master's shelf). One loaded into a dirty deck runs 5 s and is used up; a clean deck refuses
+  are a supply, 3 for $6, none to start, on a shelf on the south wall at (2, 5), by the order desk
+  (free-standing once the back room opens). Every wall cell is taken, and (0, 1) and (6, 1) are the only ways to
+  the master's shelf and the fourth copy deck; the soak test found the shelf walling in each in turn. One loaded into a dirty deck runs 5 s and is used up; a clean deck refuses
   one. The copier operator does not clean and loads no blank into a dirty deck: cleaning stays the player's.
 - **Master wear.** A master lasts 40 COPY presses, however many decks record; then COPY refuses ("The master is
   worn out. Buy a new one at the order desk.") and the master deck's lamp lights. **New master tape** costs $50,
   then 3/2 of the last ($75, $112, $168 ...), and goes on the master's shelf, so it can't be bought while one
-  waits there. A worn master taken to the shelf is thrown out, and the new one comes into the hands. The back
+  waits there, nor while the player holds a master (the soak test: the held one then had nowhere to go). A worn master taken to the shelf is thrown out, and the new one comes into the hands. The back
   room's master, which otherwise stays in its deck, comes out when worn.
 - `SAVE_VERSION` 5 appends the new fields; a version 4 save carries over with clean decks, unworn masters and
   Better copies at 0 (and its pay drops to $100 a box).
+
+### Soak test (December 12, 2026; the user asked for an automated QA pass for traps and soft locks)
+- `tools/qa-soak.sh` runs `game/qa_soak_test.odin` (skipped by `tools/test.sh`): random play through real
+  commands (walk to a random station and press, shop a random catalogue line, wait), half the runs starting
+  rich and well along to reach the upgrades. After every step it checks invariants, and now and then whether
+  the hands can still be emptied, setting things down a little at a time; a trap that empties only in a
+  helper's timing window is counted apart. It also checks the first purchases after order 1 against the
+  supplies order 2 needs, and what each new master costs against what it earns.
+- Fixed from it: buying a master while holding one; the cleaning shelf walling in the master's shelf and then
+  the fourth copy deck.
+- Open, for the user: the copier operator takes free decks and rewinder slots while the player carries copies,
+  leaving them nowhere to go; buying the second copy deck right after order 1 leaves too little cash for order
+  2's sleeves; masters at 3/2 each eventually cost more than they earn.

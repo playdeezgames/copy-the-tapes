@@ -428,6 +428,13 @@ master_wears_out_and_is_replaced :: proc(t: ^testing.T) {
 	buy_master(&g)
 	testing.expect_value(t, g.message, "A master is on the shelf already.")
 	testing.expect_value(t, g.masters_bought, 1)
+	// Not while holding one either (found by the soak test): the held one would have nowhere to go.
+	h := g
+	h.master_on_shelf = false
+	h.held, h.held_n = .Master, 1
+	buy_master(&h)
+	testing.expect_value(t, h.message, "Put down the master you are holding first.")
+	testing.expect(t, !h.master_on_shelf)
 	// Swap: the worn one out of the deck, onto the shelf (thrown out), the new one into the hands.
 	go(t, &g, .Master_Deck)
 	press(&g, .Action)
