@@ -215,3 +215,14 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
     yield switched off, 336.
 - Still open, for the user: masters at 3/2 each eventually cost more than they earn (from the 11th, with 4 decks
   and Better copies 5); with credit the run no longer stops, but the debt then grows.
+
+## Page art (December 12, 2026)
+
+`tools/make_art.sh` makes the OpenGame page art in `assets/opengame/`: `banner.png` (1920x1080) and eight
+gallery shots (`shot-1` to `shot-8`, 1920x1080, the game at 5x on the page's background). It builds the
+OpenGame build, injects `tools/art.js` into a copy under `build/art` (never shipped), and has headless Chrome
+draw each scene, staged through the QA exports (`qa_own`, `qa_tables` and `qa_hold` were added for it).
+`tools/make_art.py` frames the shots and sets the banner's title and tagline in m5x7. The scenes: carrying
+copies past the west wall's tables, the copier at work, folding at the sleeve table, the last tape into a box,
+the helpers at the east wall, dirty heads with a cleaning tape in hand, the order desk's catalogue, the title.
+The banner is the east wall without helpers, cut below the HUD. Nothing is uploaded without the user's yes.

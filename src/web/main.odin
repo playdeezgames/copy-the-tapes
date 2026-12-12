@@ -244,6 +244,35 @@ qa_supplies :: proc "c" (blanks, sleeves, boxes, cleaners: i32) {
 	g.blanks, g.flat_sleeves, g.flat_boxes, g.cleaners = int(blanks), int(sleeves), int(boxes), int(cleaners)
 }
 
+// QA (the page art, December 12, 2026): which upgrades are owned, one bit each in Upgrade order; the back
+// room's copier comes with its master in.
+@(export)
+qa_own :: proc "c" (mask: u32) {
+	context = ctx
+	g := &state
+	g.owned = {}
+	for u in game.Upgrade {if mask & (1 << u32(u)) != 0 {g.owned += {u}}}
+	if .Back_Room in g.owned {g.lines[1].master_in = true}
+}
+
+// QA: the sleeve table's stacks and the box on the box table (open, with box_tapes in; -1 leaves it).
+@(export)
+qa_tables :: proc "c" (ready, sleeved, box_tapes: i32) {
+	context = ctx
+	g := &state
+	g.sleeves_ready, g.sleeved_n = int(ready), int(sleeved)
+	if box_tapes >= 0 {g.box, g.box_folds, g.box_tapes = .Open, game.BOX_FOLDS, int(box_tapes)}
+	box_shown = f32(game.BOX_FOLDS)
+}
+
+// QA: what the hands carry (a game.Held value) and how many.
+@(export)
+qa_hold :: proc "c" (held, n: i32) {
+	context = ctx
+	state.held, state.held_n = game.Held(held), int(n)
+	if n <= 0 {state.held, state.held_n = .None, 0}
+}
+
 // QA: a fresh shop, as on a first visit.
 @(export)
 qa_reset :: proc "c" () {
