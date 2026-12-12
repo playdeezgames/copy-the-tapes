@@ -927,20 +927,36 @@ rewinder :: proc(g: ^Game) {
 		play(g, .Clunk)
 		return
 	}
-	if !can_take(g, .Copy) {
-		refuse(g, "Your hands are full." if g.held == .Copy else "Only copies go in the rewinder.")
+	if g.held == .Copy {
+		// A rewound copy goes back in a free slot, one a press, as at the piles (December 12, 2026).
+		i := rewinder_free(g)
+		if i < 0 {
+			refuse(g, "The rewinder is full.")
+			return
+		}
+		g.rewinder[i] = {true, 0}
+		drop_one(g)
+		play(g, .Clunk)
 		return
 	}
+	if g.held != .None {
+		refuse(g, "Only copies go in the rewinder.")
+		return
+	}
+	// Empty hands take every rewound copy they can carry.
 	busy := false
 	for i in 0 ..< n {
 		s := &g.rewinder[i]
-		if s.full && s.t == 0 {
+		if s.full && s.t == 0 && can_take(g, .Copy) {
 			s.full = false
 			hold(g, .Copy)
-			play(g, .Clunk)
-			return
+		} else if s.full && s.t > 0 {
+			busy = true
 		}
-		if s.full {busy = true}
+	}
+	if g.held == .Copy {
+		play(g, .Clunk)
+		return
 	}
 	refuse(g, "It is rewinding." if busy else "The rewinder is empty.")
 }
@@ -1188,15 +1204,48 @@ shop_press :: proc(g: ^Game, cmd: Command) {
 	}
 }
 
+// On account (December 12, 2026, after the QA pass found buying the second copy deck after the first
+// order left too little for order 2's sleeves): when a pile is out, the hands hold none of it and the cash
+// won't cover it, the desk sells it anyway and the cash goes below zero; orders pay the debt off. Upgrades
+// still need the cash in hand.
+SUPPLY_HELD := [Supply]Held {
+	.Blanks   = .Blank,
+	.Sleeves  = .Flat_Sleeve,
+	.Boxes    = .Flat_Box,
+	.Cleaners = .Cleaner,
+}
+
+on_account :: proc(g: ^Game, sp: Supply) -> bool {
+	return g.cash < SUPPLIES[sp].price && stock(g, sp)^ == 0 && g.held != SUPPLY_HELD[sp]
+}
+
+// Whether a master that can still copy is anywhere: in a deck, on the shelf or in the hands.
+has_good_master :: proc(g: ^Game) -> bool {
+	if g.master_on_shelf && !worn(g.shelf_passes) {return true}
+	if g.held == .Master && !worn(g.held_passes) {return true}
+	for l in 0 ..< line_count(g) {
+		if g.lines[l].master_in && !worn(g.master_passes[l]) {return true}
+	}
+	return false
+}
+
+master_on_account :: proc(g: ^Game) -> bool {return g.cash < master_price(g) && !has_good_master(g)}
+
 restock :: proc(g: ^Game, sp: Supply) {
 	e := SUPPLIES[sp]
-	if g.cash < e.price {
+	credit := on_account(g, sp)
+	if g.cash < e.price && !credit {
 		refuse(g, "Not enough cash.")
 		return
 	}
 	g.cash -= e.price
 	stock(g, sp)^ += e.count
-	sayf(g, "Bought: %s.", e.name)
+	if credit {
+		sayf(g, "On account: %s. Owed $%d.", e.name, -g.cash)
+		g.message_t = 3
+	} else {
+		sayf(g, "Bought: %s.", e.name)
+	}
 	play(g, .Buy)
 }
 
@@ -1222,13 +1271,19 @@ buy_master :: proc(g: ^Game) {
 		// Found by the soak test (December 12, 2026): bought while holding one, the new master took the
 		// shelf and the held one had nowhere to go.
 		refuse(g, "Put down the master you are holding first.")
-	case g.cash < p:
+	case g.cash < p && !master_on_account(g):
 		refuse(g, "Not enough cash.")
 	case:
+		credit := g.cash < p
 		g.cash -= p
 		g.masters_bought += 1
 		g.master_on_shelf, g.shelf_passes = true, 0
-		say(g, "Bought: a new master. It is on the master's shelf.")
+		if credit {
+			sayf(g, "On account: a new master, on the shelf. Owed $%d.", -g.cash)
+			g.message_t = 3
+		} else {
+			say(g, "Bought: a new master. It is on the master's shelf.")
+		}
 		play(g, .Buy)
 	}
 }
@@ -1381,7 +1436,8 @@ helper_act :: proc(g: ^Game, h: Helper) {
 		case room && g.sleeves_ready > 0 && take_rewound_copy(g):
 			g.sleeves_ready -= 1
 			g.box_tapes += 1
-		case !room && g.sleeved_n < SLEEVED_MAX && g.sleeves_ready > 0 && take_rewound_copy(g):
+		case !room && g.sleeved_n < SLEEVED_MAX && g.sleeves_ready > 0 && g.held != .Sleeved && take_rewound_copy(g):
+			// Not while the player carries sleeved copies: the stack is where they go back (December 12, 2026).
 			g.sleeves_ready -= 1
 			g.sleeved_n += 1
 		}
@@ -1414,13 +1470,17 @@ take_rewound_copy :: proc(g: ^Game) -> bool {
 // The copier operator's next action on any line: clear wound copies (to the rewinder when it has
 // room), load blanks, rewind the master, and press COPY once every deck holds a tape.
 operate :: proc(g: ^Game) {
+	// While the player carries copies, the operator leaves free decks and rewinder slots alone, so there is
+	// always somewhere to put them down (the QA pass, December 12, 2026: it filled every spot and left the
+	// player holding copies with nowhere to go).
+	yield := g.held == .Copy || g.held == .Wound
 	for l in 0 ..< line_count(g) {
 		ln := &g.lines[l]
 		for d in 0 ..< deck_count(g) {
 			dk := &ln.decks[d]
 			if dk.recording || dk.rewind > 0 {continue}
 			if dk.tape == .Copy && dk.at_end {
-				if i := rewinder_free(g); i >= 0 {
+				if i := rewinder_free(g); i >= 0 && !yield {
 					dk.tape, dk.at_end = .Empty, false
 					g.rewinder[i] = {true, rewind_seconds(g)}
 				} else {
@@ -1428,7 +1488,7 @@ operate :: proc(g: ^Game) {
 				}
 				return
 			}
-			if dk.tape == .Empty && ln.copying == 0 && g.blanks > 0 && !dirty(g, l, d) {
+			if dk.tape == .Empty && ln.copying == 0 && g.blanks > 0 && !dirty(g, l, d) && !yield {
 				g.blanks -= 1
 				dk.tape = .Blank
 				return

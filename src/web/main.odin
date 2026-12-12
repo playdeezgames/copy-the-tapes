@@ -236,6 +236,14 @@ qa_wear :: proc "c" (dirt, passes: i32) {
 	draw()
 }
 
+// QA: the supply piles, to try running out without folding through them.
+@(export)
+qa_supplies :: proc "c" (blanks, sleeves, boxes, cleaners: i32) {
+	context = ctx
+	g := &state
+	g.blanks, g.flat_sleeves, g.flat_boxes, g.cleaners = int(blanks), int(sleeves), int(boxes), int(cleaners)
+}
+
 // QA: a fresh shop, as on a first visit.
 @(export)
 qa_reset :: proc "c" () {
@@ -1184,8 +1192,8 @@ draw_hud :: proc() {
 	sbuf: [48]u8
 	text(W / 2, 10, fmt.bprintf(sbuf[:], "ORDER %d/%d  $%d", g.order_shipped, game.order_boxes(g), game.order_pay(g)), TEXT, 1, true)
 	mbuf: [16]u8
-	cash := fmt.bprintf(mbuf[:], "$%d", g.cash)
-	text(W - 4 - f32(len(cash)) * 5, 10, cash, HILITE)
+	cash := fmt.bprintf(mbuf[:], "$%d", g.cash) if g.cash >= 0 else fmt.bprintf(mbuf[:], "OWE $%d", -g.cash)
+	text(W - 4 - f32(len(cash)) * 5, 10, cash, HILITE if g.cash >= 0 else DIRTY)
 	cbuf: [32]u8
 	copier := "COPIER idle"
 	busy := false
@@ -1224,7 +1232,11 @@ draw_shop :: proc() {
 	fill_band(26, 168)
 	text(W / 2, 38, "ORDER DESK", HILITE, 1, true)
 	text(W / 2, 50, fmt.bprintf(buf[:], "Order %d: %d of %d boxes shipped, pays $%d", g.orders_filled + 1, g.order_shipped, game.order_boxes(g), game.order_pay(g)), TEXT, 1, true)
-	text(W / 2, 60, fmt.bprintf(buf[:], "Cash $%d   Orders filled %d", g.cash, g.orders_filled), TEXT, 1, true)
+	if g.cash >= 0 {
+		text(W / 2, 60, fmt.bprintf(buf[:], "Cash $%d   Orders filled %d", g.cash, g.orders_filled), TEXT, 1, true)
+	} else {
+		text(W / 2, 60, fmt.bprintf(buf[:], "Owed $%d   Orders filled %d", -g.cash, g.orders_filled), DIRTY, 1, true)
+	}
 	items: [game.SHOP_MAX]game.Shop_Item
 	n := game.shop_items(g, items[:])
 	first := clamp(g.shop_sel - SHOP_ROWS / 2, 0, max(0, n + 1 - SHOP_ROWS))
@@ -1248,8 +1260,12 @@ draw_shop :: proc() {
 			e := game.SUPPLIES[it.supply]
 			name = e.name
 			price = fmt.bprintf(pbuf[:], "$%d", e.price)
-			if g.cash < e.price {col = DIM}
-			if sel {blurb = fmt.bprintf(bbuf[:], "You have %d.", game.stock(g, it.supply)^)}
+			credit := game.on_account(g, it.supply)
+			if credit {price = fmt.bprintf(pbuf[:], "$%d on acct", e.price)}
+			if g.cash < e.price && !credit {col = DIM}
+			if sel {
+				blurb = "None left: on account, paid from orders." if credit else fmt.bprintf(bbuf[:], "You have %d.", game.stock(g, it.supply)^)
+			}
 		case .Quality:
 			p := game.quality_price(g)
 			name = fmt.bprintf(nbuf[:], "Better copies %d", g.quality + 1)
@@ -1260,7 +1276,9 @@ draw_shop :: proc() {
 			p := game.master_price(g)
 			name = "New master tape"
 			price = fmt.bprintf(pbuf[:], "$%d", p)
-			if g.cash < p || g.master_on_shelf {col = DIM}
+			credit := game.master_on_account(g) && !g.master_on_shelf
+			if credit {price = fmt.bprintf(pbuf[:], "$%d on acct", p)}
+			if (g.cash < p && !credit) || g.master_on_shelf {col = DIM}
 			if sel {blurb = fmt.bprintf(bbuf[:], "Good for %d copies. On the master's shelf.", game.MASTER_PASSES)}
 		case .Upgrade:
 			e := game.CATALOGUE[it.upgrade]

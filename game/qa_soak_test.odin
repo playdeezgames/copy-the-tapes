@@ -10,9 +10,11 @@ import "core:math/rand"
 import "core:testing"
 
 QA_SOAK :: #config(QA_SOAK, false)
+ON_ACCOUNT :: #config(ON_ACCOUNT, true) // false: the money check as it was before the desk gave credit
 SOAK_RUNS :: #config(SOAK_RUNS, 200)
 SOAK_STEPS :: #config(SOAK_STEPS, 1500)
 SOAK_NO_OPERATOR :: #config(SOAK_NO_OPERATOR, false) // to look past the operator's traps
+SOAK_OPERATOR :: #config(SOAK_OPERATOR, false) // every run owns the operator and a random set of other upgrades
 
 // Every station cell in the room now.
 station_cells :: proc(g: ^Game, out: [][2]int) -> int {
@@ -139,7 +141,7 @@ check_invariants :: proc(g: ^Game) -> string {
 		return "held and held_n disagree"
 	case g.held_n > carry_max(g, g.held):
 		return "carrying more than carry_max"
-	case g.blanks < 0 || g.flat_sleeves < 0 || g.flat_boxes < 0 || g.cleaners < 0 || g.cash < 0:
+	case g.blanks < 0 || g.flat_sleeves < 0 || g.flat_boxes < 0 || g.cleaners < 0:
 		return "a count went negative"
 	case g.sleeves_ready < 0 || g.sleeves_ready > SLEEVES_READY_MAX, g.sleeved_n < 0 || g.sleeved_n > SLEEVED_MAX:
 		return "a sleeve stack is out of range"
@@ -160,6 +162,7 @@ check_invariants :: proc(g: ^Game) -> string {
 soak_random_play :: proc(t: ^testing.T) {
 	when !QA_SOAK {return}
 	traps, windows := 0, 0
+	copies, shipped, with_operator, held_checks := 0, 0, 0, 0
 	for run in 0 ..< SOAK_RUNS {
 		st := rand.create(u64(run) + 1)
 		context.random_generator = runtime.default_random_generator(&st)
@@ -168,6 +171,21 @@ soak_random_play :: proc(t: ^testing.T) {
 		if run % 2 == 1 {
 			g.cash = rand.int_max(6000)
 			g.orders_filled = rand.int_max(13)
+		}
+		when SOAK_OPERATOR {
+			g.master_on_shelf = false
+			g.lines[0].master_in = true
+			for u in Upgrade {
+				if rand.int_max(2) == 0 {
+					g.owned += {u}
+					if u == .Back_Room {g.lines[1].master_in = true}
+				}
+			}
+			g.owned += {.Operator}
+			// Upgrades owned without what they build on would never happen; fill those in.
+			for u in Upgrade {
+				if u in g.owned && CATALOGUE[u].has_prev {g.owned += {CATALOGUE[u].prev}}
+			}
 		}
 		cells: [GRID_W * MAX_D][2]int
 		break_run := false
@@ -194,6 +212,7 @@ soak_random_play :: proc(t: ^testing.T) {
 				break
 			}
 			if g.held != .None && rand.int_max(10) == 0 {
+				held_checks += 1
 				ok, timing := can_empty_hands(t, &g)
 				switch {
 				case !ok:
@@ -208,8 +227,12 @@ soak_random_play :: proc(t: ^testing.T) {
 				if break_run {break}
 			}
 		}
+		copies += g.copies
+		shipped += g.shipped
+		if has(&g, .Operator) {with_operator += 1}
 	}
 	fmt.printf("soak: %d runs of %d steps, %d traps, %d timing windows\n", SOAK_RUNS, SOAK_STEPS, traps, windows)
+	fmt.printf("soak coverage: %d copies made, %d boxes shipped, %d runs owned the operator, %d hands checks\n", copies, shipped, with_operator, held_checks)
 	testing.expect_value(t, traps, 0)
 }
 
@@ -222,7 +245,8 @@ can_afford_order :: proc(g: ^Game) -> (ok: bool, short: string) {
 		have := have_now
 		for have < need {
 			e := SUPPLIES[sp]
-			if cash^ < e.price {return false}
+			// Short of cash, the pile is used up first and the rest bought on account (December 12, 2026).
+			if cash^ < e.price && !ON_ACCOUNT {return false}
 			cash^ -= e.price
 			have += e.count
 		}
@@ -230,7 +254,7 @@ can_afford_order :: proc(g: ^Game) -> (ok: bool, short: string) {
 	}
 	// The master: worn masters are replaced, at the next price.
 	if worn(g.master_passes[0]) && !g.master_on_shelf {
-		if cash < master_price(g) {return false, "a new master"}
+		if cash < master_price(g) && !ON_ACCOUNT {return false, "a new master"}
 		cash -= master_price(g)
 	}
 	if !buy_for(g.blanks, need, .Blanks, &cash) {return false, "blank tapes"}

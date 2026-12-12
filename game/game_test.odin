@@ -767,3 +767,84 @@ carry_several_tapes :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.box_tapes, 1)
 	testing.expect_value(t, g.held, Held.None)
 }
+
+// The QA pass (December 12, 2026): buying the second copy deck after order 1 left $10, short of order 2's
+// sleeves. An empty pile the cash can't cover now goes on account.
+@(test)
+supplies_on_account_when_out :: proc(t: ^testing.T) {
+	g := playing()
+	g.cash, g.orders_filled = 100, 1
+	buy(&g, .Deck_2)
+	testing.expect_value(t, g.cash, 10)
+	g.flat_sleeves = 4
+	restock(&g, .Sleeves) // the cash covers it: an ordinary purchase
+	testing.expect_value(t, g.cash, 5)
+	g.cash, g.flat_sleeves = 4, 4
+	restock(&g, .Sleeves)
+	testing.expect_value(t, g.message, "Not enough cash.") // sleeves left: no credit yet
+	g.flat_sleeves = 0
+	g.held, g.held_n = .Flat_Sleeve, 1
+	restock(&g, .Sleeves)
+	testing.expect_value(t, g.message, "Not enough cash.") // one in the hands counts
+	g.held, g.held_n = .None, 0
+	restock(&g, .Sleeves)
+	testing.expect_value(t, g.flat_sleeves, 20)
+	testing.expect_value(t, g.cash, -1)
+	testing.expect_value(t, g.message, "On account: 20 flat sleeves. Owed $1.")
+	g.cash = -1
+	buy(&g, .Copier_1)
+	testing.expect(t, !has(&g, .Copier_1)) // upgrades need the cash in hand
+	ship_one(t, &g)
+	testing.expect_value(t, g.cash, -1 + BOX_PAY) // the order pays the debt off
+}
+
+@(test)
+master_on_account_only_without_a_good_one :: proc(t: ^testing.T) {
+	g := playing()
+	ready_to_copy(&g, 0)
+	buy_master(&g)
+	testing.expect_value(t, g.message, "Not enough cash.") // the one in the deck still copies
+	g.master_passes[0] = MASTER_PASSES
+	buy_master(&g)
+	testing.expect(t, g.master_on_shelf)
+	testing.expect_value(t, g.cash, -MASTER_PRICE)
+}
+
+@(test)
+operator_leaves_spots_while_you_carry_copies :: proc(t: ^testing.T) {
+	g := playing()
+	g.owned += {.Operator, .Rewinder_1}
+	g.master_on_shelf = false
+	g.lines[0].master_in = true
+	g.held, g.held_n = .Copy, 1
+	advance(&g, 5)
+	testing.expect_value(t, g.lines[0].decks[0].tape, Deck_Tape.Empty) // left free for the copy
+	g.lines[0].decks[0] = {tape = .Copy, at_end = true}
+	g.held = .Wound
+	advance(&g, 1)
+	testing.expect(t, !g.rewinder[0].full) // the rewinder slot left free too
+	g.held, g.held_n = .None, 0
+	g.lines[0].decks[0] = {}
+	advance(&g, 2)
+	testing.expect_value(t, g.lines[0].decks[0].tape, Deck_Tape.Blank) // hands empty: back to work
+}
+
+@(test)
+rewinder_takes_a_rewound_copy_back :: proc(t: ^testing.T) {
+	g := playing()
+	g.owned += {.Rewinder_2}
+	g.owned += {.Rewinder_1}
+	g.rewinder[0] = {true, 0}
+	g.rewinder[1] = {true, 0}
+	go(t, &g, .Rewinder)
+	press(&g, .Action) // empty hands take both
+	testing.expect_value(t, g.held, Held.Copy)
+	testing.expect_value(t, g.held_n, 2)
+	press(&g, .Action) // holding copies, a press puts one back
+	testing.expect_value(t, g.held_n, 1)
+	testing.expect(t, g.rewinder[0].full && g.rewinder[0].t == 0)
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.None)
+	press(&g, .Action)
+	testing.expect_value(t, g.held_n, 2)
+}

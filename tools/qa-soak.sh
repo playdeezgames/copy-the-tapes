@@ -6,4 +6,4 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 odin test game -define:ODIN_TEST_THREADS=1 -o:speed -define:QA_SOAK=true "$@" \
 	-define:ODIN_TEST_NAMES=game.soak_random_play,game.soak_money_traps 2>&1 |
-	grep -E "TRAP|^  |soak:|after the first|^master |Finished|failed"
+	grep -E "TRAP|^  |soak|after the first|^master |Finished|failed"

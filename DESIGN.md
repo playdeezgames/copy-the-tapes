@@ -199,6 +199,19 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
   supplies order 2 needs, and what each new master costs against what it earns.
 - Fixed from it: buying a master while holding one; the cleaning shelf walling in the master's shelf and then
   the fourth copy deck.
-- Open, for the user: the copier operator takes free decks and rewinder slots while the player carries copies,
-  leaving them nowhere to go; buying the second copy deck right after order 1 leaves too little cash for order
-  2's sleeves; masters at 3/2 each eventually cost more than they earn.
+- Fixed after the jam-readiness critique (December 12, 2026; the user: "Yes, start" on the second-deck trap,
+  "and fix the operator trap"):
+  - **On account.** When a supply pile is out, the hands hold none of it and the cash won't cover a restock,
+    the order desk sells it anyway and the cash goes below zero (the HUD shows OWE in red); orders pay it off.
+    A new master goes on account the same way when no master that can still copy is anywhere. Upgrades and
+    Better copies still need the cash in hand. This closes the trap where buying the second copy deck after
+    order 1 left $10, short of order 2's sleeves, and any other broke-and-out dead end.
+  - **Helpers yield.** While the player carries copies (rewound or not), the operator loads no empty deck and
+    puts no copy in the rewinder; while the player carries sleeved copies, the sleever parks none on the
+    sleeved stack. So the spots the player took them from stay free.
+  - **The rewinder takes a rewound copy back** into a free slot, one a press; empty hands take every rewound
+    copy they can carry from it (the piles' rule).
+  - Soak with the operator in every run (`-define:SOAK_OPERATOR=true`): 400 runs, 0 traps; with the operator's
+    yield switched off, 336.
+- Still open, for the user: masters at 3/2 each eventually cost more than they earn (from the 11th, with 4 decks
+  and Better copies 5); with credit the run no longer stops, but the debt then grows.
