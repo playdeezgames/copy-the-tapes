@@ -55,6 +55,8 @@ HILITE :: 0xffffff
 HELPER :: 0xc8a2ff // hired helpers
 TEXT :: 0xd8f5dc
 DIM :: 0x6f9a7a
+CLEANER :: 0xd8f5dc // cleaning tapes: white shells
+DIRTY :: 0xff5c5c // the lamp on a dirty deck or a worn master
 
 // Item sizes, about 1.6 times real (a sleeve is 190 x 106 x 26 mm) so they read at this resolution.
 TAPE_L :: 0.30
@@ -216,6 +218,22 @@ qa_all :: proc "c" () {
 		g.lines[0].master_in = true
 	}
 	g.lines[1].master_in = true
+}
+
+// QA: line 0's decks at dirt copies since cleaning and its master (put in, rewound) at passes, the player
+// facing the first copy deck with empty hands.
+@(export)
+qa_wear :: proc "c" (dirt, passes: i32) {
+	context = ctx
+	g := &state
+	g.phase = .Play
+	g.held, g.held_n = .None, 0
+	for d in 0 ..< game.MAX_DECKS {g.deck_dirt[0][d] = int(dirt)}
+	if !g.lines[0].master_in {g.master_on_shelf = false}
+	g.lines[0].master_in, g.lines[0].master_at_end, g.lines[0].master_rewind = true, false, 0
+	g.master_passes[0] = int(passes)
+	g.px, g.pz, g.facing = 3, 1, .North
+	draw()
 }
 
 // QA: a fresh shop, as on a first visit.
@@ -730,8 +748,10 @@ copier_unit :: proc(x, l: int, rgb: u32) {
 
 // A deck: the tape slot (showing the tape's end when loaded), a REWIND button with its << mark, and a
 // bar showing how far the tape is wound.
-deck_face :: proc(x, l: int, loaded: bool, tape_rgb: u32, rewinding, busy: bool, pos: f32) {
+deck_face :: proc(x, l: int, loaded: bool, tape_rgb: u32, rewinding, busy: bool, pos: f32, warn := false) {
 	panel_rect(x, l, 0.2, 0.62, 0.8, 0.74, BG, 1, MACHINE)
+	// A lamp right of the window, lit red while the heads are dirty or the master is worn out.
+	panel_rect(x, l, 0.84, 0.64, 0.94, 0.72, DIRTY if warn else BG, 1, DIRTY if warn else MACHINE_DIM)
 	if loaded {panel_rect(x, l, 0.26, 0.645, 0.74, 0.715, tape_rgb, 0.9, tape_rgb)}
 	lit := rewinding && blink()
 	panel_rect(x, l, 0.12, 0.28, 0.32, 0.44, HILITE, 1 if lit else 0, HILITE if lit else MACHINE)
@@ -980,18 +1000,19 @@ draw_cell :: proc(x, z: int) {
 		draw_helpers(x, z)
 	case .Master_Shelf:
 		c := table(x, z, hi(faced, FURNITURE))
-		if g.master_on_shelf {tape_on(c, MASTER, true)}
+		if g.master_on_shelf {tape_on(c, DIM if game.worn(g.shelf_passes) else MASTER, true)}
 	case .Master_Deck:
 		ln := &g.lines[sp.line]
 		copier_unit(x, sp.line, hi(faced, MACHINE))
-		deck_face(x, sp.line, ln.master_in, MASTER, ln.master_rewind > 0, ln.copying > 0 || ln.master_rewind > 0, game.master_position(g, sp.line))
+		worn := ln.master_in && game.worn(g.master_passes[sp.line])
+		deck_face(x, sp.line, ln.master_in, DIM if worn else MASTER, ln.master_rewind > 0, ln.copying > 0 || ln.master_rewind > 0, game.master_position(g, sp.line), worn)
 	case .Copy_Button:
 		copier_unit(x, sp.line, hi(faced, MACHINE))
 		control_face(x, sp.line)
 	case .Copy_Deck:
 		dk := &g.lines[sp.line].decks[sp.deck]
 		copier_unit(x, sp.line, hi(faced, MACHINE))
-		deck_face(x, sp.line, dk.tape != .Empty, TAPE, dk.rewind > 0, dk.recording || dk.rewind > 0, game.deck_position(g, sp.line, sp.deck))
+		deck_face(x, sp.line, dk.tape != .Empty, CLEANER if dk.tape == .Cleaner else TAPE, dk.rewind > 0, dk.recording || dk.rewind > 0, game.deck_position(g, sp.line, sp.deck), game.dirty(g, sp.line, sp.deck))
 	case .Blanks:
 		c := table(x, z, hi(faced, FURNITURE))
 		for i in 0 ..< pile(g.blanks, 5) {tape_on({c.x, c.y + f32(i) * (TAPE_H + 0.004), c.z}, TAPE, false)}
@@ -1019,6 +1040,9 @@ draw_cell :: proc(x, z: int) {
 		order_desk(x, z, hi(faced, FURNITURE))
 	case .Rewinder:
 		rewinder_unit(x, z, hi(faced, MACHINE))
+	case .Cleaners:
+		c := table(x, z, hi(faced, FURNITURE))
+		for i in 0 ..< pile(g.cleaners, 5) {tape_on({c.x, c.y + f32(i) * (TAPE_H + 0.004), c.z}, CLEANER, false)}
 	}
 }
 
@@ -1084,11 +1108,11 @@ draw_held :: proc() {
 	switch state.held {
 	case .None:
 	case .Master:
-		cb({-0.16, -0.5, 0.75}, {0.16, -0.46, 0.93}, MASTER)
-	case .Blank, .Copy, .Wound:
+		cb({-0.16, -0.5, 0.75}, {0.16, -0.46, 0.93}, DIM if game.worn(state.held_passes) else MASTER)
+	case .Blank, .Copy, .Wound, .Cleaner:
 		for i in 0 ..< state.held_n {
 			y := f32(i) * 0.045
-			cb({-0.16, -0.5 + y, 0.75}, {0.16, -0.46 + y, 0.93}, TAPE)
+			cb({-0.16, -0.5 + y, 0.75}, {0.16, -0.46 + y, 0.93}, CLEANER if state.held == .Cleaner else TAPE)
 		}
 	case .Flat_Sleeve:
 		cb({-0.28, -0.5, 0.75}, {0.28, -0.497, 0.95}, CARD)
@@ -1216,15 +1240,29 @@ draw_shop :: proc() {
 		it := items[i]
 		col: u32 = TEXT
 		pbuf: [32]u8
+		nbuf: [32]u8
 		name: string
 		price: string
-		if it.is_supply {
+		switch it.kind {
+		case .Supply:
 			e := game.SUPPLIES[it.supply]
 			name = e.name
 			price = fmt.bprintf(pbuf[:], "$%d", e.price)
 			if g.cash < e.price {col = DIM}
 			if sel {blurb = fmt.bprintf(bbuf[:], "You have %d.", game.stock(g, it.supply)^)}
-		} else {
+		case .Quality:
+			p := game.quality_price(g)
+			name = fmt.bprintf(nbuf[:], "Better copies %d", g.quality + 1)
+			price = fmt.bprintf(pbuf[:], "$%d", p)
+			if g.cash < p {col = DIM}
+			if sel {blurb = fmt.bprintf(bbuf[:], "A box pays $%d, not $%d.", game.box_pay(g) + game.QUALITY_PAY, game.box_pay(g))}
+		case .Master:
+			p := game.master_price(g)
+			name = "New master tape"
+			price = fmt.bprintf(pbuf[:], "$%d", p)
+			if g.cash < p || g.master_on_shelf {col = DIM}
+			if sel {blurb = fmt.bprintf(bbuf[:], "Good for %d copies. On the master's shelf.", game.MASTER_PASSES)}
+		case .Upgrade:
 			e := game.CATALOGUE[it.upgrade]
 			name = e.name
 			price = fmt.bprintf(pbuf[:], "$%d", e.price)

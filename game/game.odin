@@ -40,6 +40,18 @@ SLEEVED_MAX :: 8 // sleeved copies stacked on the sleeve table (provisional)
 // pick, one for each copy deck.
 CARRY_MAX :: 4
 
+// Money sinks (the user, December 12, 2026): pay a box is bought, not earned by order count; copy decks get
+// dirty and refuse to copy until a cleaning tape runs through them; a master wears out after so many COPY
+// presses and each new one costs more than the last. The numbers are the agent's provisional picks.
+BOX_PAY :: 100 // a box pays this before Better copies
+QUALITY_PAY :: 25 // each level of Better copies adds this a box
+QUALITY_PRICE :: 150 // the first level; each next costs 8/5 of the last
+HEAD_COPIES :: 24 // copies a deck records before its heads are dirty
+CLEAN_SECONDS :: 5 // a cleaning tape's run
+MASTER_PASSES :: 40 // COPY presses a master lasts
+MASTER_PRICE :: 50 // the first new master; each next costs 3/2 of the last
+START_CLEANERS :: 0
+
 Station :: enum u8 {
 	None,
 	Master_Shelf,
@@ -54,6 +66,7 @@ Station :: enum u8 {
 	Belt,
 	Order_Desk, // orders and the catalogue (incremental, December 11, 2026)
 	Rewinder,
+	Cleaners, // the cleaning tapes' shelf (December 12, 2026)
 }
 
 // A station in a cell, with the copier line and deck it belongs to where that matters.
@@ -111,12 +124,14 @@ Held :: enum u8 {
 	Flat_Box,
 	Full_Box, // 16 tapes, flaps closed, taped
 	Wound, // a copy at its end, taken out for the rewinder
+	Cleaner, // a cleaning tape (December 12, 2026)
 }
 
 Deck_Tape :: enum u8 {
 	Empty,
 	Blank,
 	Copy,
+	Cleaner, // cleaning the heads; the deck's rewind counts the run down
 }
 
 // The sleeve table's working spot. Folded sleeves go onto its stack (sleeves_ready) as they are finished.
@@ -227,6 +242,7 @@ Supply :: enum u8 {
 	Blanks,
 	Sleeves,
 	Boxes,
+	Cleaners,
 }
 
 Supply_Entry :: struct {
@@ -236,16 +252,24 @@ Supply_Entry :: struct {
 }
 
 SUPPLIES := [Supply]Supply_Entry {
-	.Blanks  = {"12 blank tapes", 12, 6},
-	.Sleeves = {"20 flat sleeves", 20, 5},
-	.Boxes   = {"10 flat boxes", 10, 5},
+	.Blanks   = {"12 blank tapes", 12, 6},
+	.Sleeves  = {"20 flat sleeves", 20, 5},
+	.Boxes    = {"10 flat boxes", 10, 5},
+	.Cleaners = {"3 cleaning tapes", 3, 6},
 }
 
-// One line of the catalogue: a supply or an upgrade.
+Shop_Kind :: enum u8 {
+	Upgrade,
+	Supply,
+	Quality, // the next level of Better copies
+	Master, // a new master tape
+}
+
+// One line of the catalogue: a supply, a repeatable purchase or an upgrade.
 Shop_Item :: struct {
-	is_supply: bool,
-	supply:    Supply,
-	upgrade:   Upgrade,
+	kind:    Shop_Kind,
+	supply:  Supply,
+	upgrade: Upgrade,
 }
 
 Helper :: enum u8 {
@@ -265,7 +289,7 @@ HELPER_UPGRADE := [Helper]Upgrade {
 }
 
 // SAVE_VERSION changes whenever Game's layout does, so an old save is not read into a new layout.
-SAVE_VERSION :: 4
+SAVE_VERSION :: 5
 
 Game :: struct {
 	version:         int,
@@ -310,20 +334,29 @@ Game :: struct {
 	// Version 4 (December 11, 2026).
 	held_n:          int, // how many of held are carried
 	sleeved_n:       int, // sleeved copies stacked on the sleeve table
+	// Version 5 (December 12, 2026): the money sinks. Zero is a fresh start for all of them.
+	quality:         int, // levels of Better copies bought
+	masters_bought:  int,
+	master_passes:   [LINES]int, // COPY presses the master in each line's deck has played
+	shelf_passes:    int, // the same for the master on the shelf
+	held_passes:     int, // and for the master in the hands
+	deck_dirt:       [LINES][MAX_DECKS]int, // copies each deck has recorded since its heads were cleaned
+	cleaners:        int, // cleaning tapes on their shelf
 }
 
 // How many bytes older saves hold: everything before the fields their next version added.
 V2_SIZE :: int(offset_of(Game, blanks))
 V3_SIZE :: int(offset_of(Game, held_n))
+V4_SIZE :: int(offset_of(Game, quality))
 
 // Tapes stack in the hands; everything else is carried one at a time.
-stacks :: proc(h: Held) -> bool {return h == .Blank || h == .Copy || h == .Wound || h == .Sleeved}
+stacks :: proc(h: Held) -> bool {return h == .Blank || h == .Copy || h == .Wound || h == .Sleeved || h == .Cleaner}
 
 // How many of kind the hands carry at most. Blanks no more than there are copy decks to load (the user,
 // December 11, 2026).
 carry_max :: proc(g: ^Game, kind: Held) -> int {
 	if !stacks(kind) {return 1}
-	if kind == .Blank {return min(CARRY_MAX, deck_count(g) * line_count(g))}
+	if kind == .Blank || kind == .Cleaner {return min(CARRY_MAX, deck_count(g) * line_count(g))}
 	return CARRY_MAX
 }
 
@@ -352,6 +385,8 @@ stock :: proc(g: ^Game, s: Supply) -> ^int {
 		return &g.flat_sleeves
 	case .Boxes:
 		return &g.flat_boxes
+	case .Cleaners:
+		return &g.cleaners
 	}
 	return nil
 }
@@ -410,10 +445,28 @@ rewind_seconds :: proc(g: ^Game) -> f32 {
 	return REWIND_SECONDS
 }
 
-// Orders, provisional (December 11, 2026): the k-th order (from 1) wants 1 + (k - 1) / 3 boxes at
-// 100 + 50 (k - 1) a box.
+// Orders, provisional (December 11, 2026): the k-th order (from 1) wants 1 + (k - 1) / 3 boxes. Since
+// December 12, 2026 a box pays BOX_PAY plus what Better copies adds, not more with every order.
 order_boxes :: proc(g: ^Game) -> int {return 1 + g.orders_filled / 3}
-order_pay :: proc(g: ^Game) -> int {return order_boxes(g) * (100 + 50 * g.orders_filled)}
+box_pay :: proc(g: ^Game) -> int {return BOX_PAY + QUALITY_PAY * g.quality}
+order_pay :: proc(g: ^Game) -> int {return order_boxes(g) * box_pay(g)}
+
+// What the next level of Better copies and the next new master cost: each more than the last.
+quality_price :: proc(g: ^Game) -> int {
+	p := QUALITY_PRICE
+	for _ in 0 ..< g.quality {p = p * 8 / 5}
+	return p
+}
+
+master_price :: proc(g: ^Game) -> int {
+	p := MASTER_PRICE
+	for _ in 0 ..< g.masters_bought {p = p * 3 / 2}
+	return p
+}
+
+worn :: proc(passes: int) -> bool {return passes >= MASTER_PASSES}
+
+dirty :: proc(g: ^Game, l, d: int) -> bool {return g.deck_dirt[l][d] >= HEAD_COPIES}
 
 // The copier's row for a line: the front room's north wall, or the back room's south wall.
 line_z :: proc(line: int) -> int {return 0 if line == 0 else MAX_D - 1}
@@ -441,6 +494,8 @@ spot_at :: proc(g: ^Game, x, z: int) -> Spot {
 		return {st = .Sleeve_Table}
 	case x == 0 && z == 5:
 		return {st = .Order_Desk}
+	case x == GRID_W - 1 && z == 1:
+		return {st = .Cleaners} // by the copy decks; (0, 1) is the only way to the master's shelf
 	case x == GRID_W - 1 && z == 2:
 		return {st = .Flat_Boxes}
 	case x == GRID_W - 1 && z == 3:
@@ -465,6 +520,7 @@ new_game :: proc() -> Game {
 	g: Game
 	g.version = SAVE_VERSION
 	g.blanks, g.flat_sleeves, g.flat_boxes = START_BLANKS, START_SLEEVES, START_BOXES
+	g.cleaners = START_CLEANERS
 	reset_room(&g)
 	g.phase = .Title
 	return g
@@ -534,6 +590,7 @@ STATION_NAMES := [Station]string {
 	.Belt         = "The belt.",
 	.Order_Desk   = "The order desk.",
 	.Rewinder     = "The rewinder.",
+	.Cleaners     = "The cleaning tapes.",
 }
 
 HELD_NAMES := [Held]string {
@@ -546,6 +603,7 @@ HELD_NAMES := [Held]string {
 	.Flat_Box    = "a flat box",
 	.Full_Box    = "a full box",
 	.Wound       = "an unrewound copy",
+	.Cleaner     = "a cleaning tape",
 }
 
 HELD_PLURAL := #partial [Held]string {
@@ -553,6 +611,7 @@ HELD_PLURAL := #partial [Held]string {
 	.Copy    = "copies",
 	.Sleeved = "sleeved copies",
 	.Wound   = "unrewound copies",
+	.Cleaner = "cleaning tapes",
 }
 
 // What the hands carry, for the HUD: "a copy" or "3 copies".
@@ -647,6 +706,8 @@ action :: proc(g: ^Game) {
 		play(g, .Button)
 	case .Rewinder:
 		rewinder(g)
+	case .Cleaners:
+		supply(g, .Cleaner, &g.cleaners, "Only cleaning tapes go back on this shelf.", "Out of cleaning tapes. Buy more at the order desk.")
 	}
 }
 
@@ -672,8 +733,23 @@ supply :: proc(g: ^Game, item: Held, count: ^int, wrong, out: string) {
 }
 
 master_shelf :: proc(g: ^Game) {
-	if g.held == .Master {
+	if g.held == .Master && worn(g.held_passes) {
+		// A worn master goes in the bin; a new one waiting on the shelf comes into the hands.
+		drop_one(g)
+		if g.master_on_shelf {
+			g.master_on_shelf = false
+			hold(g, .Master)
+			g.held_passes = g.shelf_passes
+			say(g, "Threw out the worn master. Took the new one.")
+		} else {
+			say(g, "Threw out the worn master.")
+		}
+		play(g, .Drop)
+	} else if g.held == .Master && g.master_on_shelf {
+		refuse(g, "A new master is on the shelf already.")
+	} else if g.held == .Master {
 		g.master_on_shelf = true
+		g.shelf_passes = g.held_passes
 		drop_one(g)
 		play(g, .Drop)
 	} else if g.held != .None {
@@ -681,6 +757,7 @@ master_shelf :: proc(g: ^Game) {
 	} else if g.master_on_shelf {
 		g.master_on_shelf = false
 		hold(g, .Master)
+		g.held_passes = g.shelf_passes
 		play(g, .Pick)
 	} else {
 		refuse(g, "The master is not on its shelf.")
@@ -693,6 +770,7 @@ master_deck :: proc(g: ^Game, l: int) {
 		#partial switch g.held {
 		case .Master:
 			ln.master_in = true
+			g.master_passes[l] = g.held_passes
 			drop_one(g)
 			play(g, .Clunk)
 		case .None:
@@ -712,13 +790,14 @@ master_deck :: proc(g: ^Game, l: int) {
 	case ln.master_at_end:
 		ln.master_rewind = rewind_seconds(g)
 		play(g, .Button)
-	case l != 0:
+	case l != 0 && !worn(g.master_passes[l]):
 		refuse(g, "This master stays in its deck.")
 	case g.held != .None:
 		refuse(g, "The master is in. Your hands are full.")
 	case:
 		ln.master_in = false
 		hold(g, .Master)
+		g.held_passes = g.master_passes[l]
 		play(g, .Clunk)
 	}
 }
@@ -733,7 +812,20 @@ copy_deck :: proc(g: ^Game, l, d: int) {
 	if dk.tape == .Empty {
 		#partial switch g.held {
 		case .Blank:
+			if dirty(g, l, d) {
+				refuse(g, "The heads are dirty. Run a cleaning tape.")
+				return
+			}
 			dk.tape = .Blank
+			drop_one(g)
+			play(g, .Clunk)
+		case .Cleaner:
+			if !dirty(g, l, d) {
+				refuse(g, "The heads are clean.")
+				return
+			}
+			dk.tape, dk.at_end = .Cleaner, false
+			dk.rewind = CLEAN_SECONDS
 			drop_one(g)
 			play(g, .Clunk)
 		case .Copy, .Wound:
@@ -753,6 +845,8 @@ copy_deck :: proc(g: ^Game, l, d: int) {
 	switch {
 	case dk.recording:
 		refuse(g, "It is recording.")
+	case dk.tape == .Cleaner:
+		refuse(g, "It is cleaning.")
 	case dk.rewind > 0:
 		refuse(g, "It is rewinding.")
 	case dk.tape == .Copy && dk.at_end && rewinder_free(g) >= 0 && can_take(g, .Wound):
@@ -784,18 +878,30 @@ start_copy :: proc(g: ^Game, l: int) -> (ok: bool, why: string) {
 		return false, "The master is still rewinding."
 	case ln.master_at_end:
 		return false, "Rewind the master first."
+	case worn(g.master_passes[l]):
+		return false, "The master is worn out. Buy a new one at the order desk."
 	}
 	n := 0
 	for d in 0 ..< deck_count(g) {
 		dk := &ln.decks[d]
-		dk.recording = dk.tape == .Blank && dk.rewind == 0
+		dk.recording = dk.tape == .Blank && dk.rewind == 0 && !dirty(g, l, d)
 		if dk.recording {n += 1}
 	}
 	if n == 0 {
-		any_copy := false
-		for d in 0 ..< deck_count(g) {if ln.decks[d].tape == .Copy {any_copy = true}}
-		return false, "Those tapes are copies already." if any_copy else "Put a blank tape in a copy deck."
+		any_copy, any_dirty := false, false
+		for d in 0 ..< deck_count(g) {
+			if ln.decks[d].tape == .Copy {any_copy = true}
+			if dirty(g, l, d) {any_dirty = true}
+		}
+		switch {
+		case any_dirty:
+			return false, "The heads are dirty. Run a cleaning tape."
+		case any_copy:
+			return false, "Those tapes are copies already."
+		}
+		return false, "Put a blank tape in a copy deck."
 	}
+	g.master_passes[l] += 1
 	ln.copy_len = copy_seconds(g)
 	ln.copying = ln.copy_len
 	return true, ""
@@ -1022,13 +1128,19 @@ listed :: proc(g: ^Game, u: Upgrade) -> bool {
 unlocked :: proc(g: ^Game, u: Upgrade) -> bool {return g.orders_filled >= CATALOGUE[u].orders}
 
 // The catalogue's lines in order: the supplies, then the upgrades; the line after the last is "Leave".
-SHOP_MAX :: len(Supply) + len(Upgrade)
+SHOP_MAX :: len(Supply) + 2 + len(Upgrade)
 
 shop_items :: proc(g: ^Game, out: []Shop_Item) -> int {
 	n := 0
 	for sp in Supply {
 		if n < len(out) {
-			out[n] = {is_supply = true, supply = sp}
+			out[n] = {kind = .Supply, supply = sp}
+			n += 1
+		}
+	}
+	for k in ([]Shop_Kind{.Quality, .Master}) {
+		if n < len(out) {
+			out[n] = {kind = k}
 			n += 1
 		}
 	}
@@ -1057,7 +1169,16 @@ shop_press :: proc(g: ^Game, cmd: Command) {
 			return
 		}
 		it := items[g.shop_sel]
-		if it.is_supply {restock(g, it.supply)} else {buy(g, it.upgrade)}
+		switch it.kind {
+		case .Supply:
+			restock(g, it.supply)
+		case .Quality:
+			buy_quality(g)
+		case .Master:
+			buy_master(g)
+		case .Upgrade:
+			buy(g, it.upgrade)
+		}
 		g.shop_sel = min(g.shop_sel, shop_items(g, items[:]))
 	case:
 		g.shop = false // turning or stepping aside leaves the desk
@@ -1076,6 +1197,35 @@ restock :: proc(g: ^Game, sp: Supply) {
 	play(g, .Buy)
 }
 
+buy_quality :: proc(g: ^Game) {
+	p := quality_price(g)
+	if g.cash < p {
+		refuse(g, "Not enough cash.")
+		return
+	}
+	g.cash -= p
+	g.quality += 1
+	sayf(g, "Better copies: a box pays $%d.", box_pay(g))
+	play(g, .Buy)
+}
+
+// A new master goes on the master's shelf, so only when the shelf is empty.
+buy_master :: proc(g: ^Game) {
+	p := master_price(g)
+	switch {
+	case g.master_on_shelf:
+		refuse(g, "A master is on the shelf already.")
+	case g.cash < p:
+		refuse(g, "Not enough cash.")
+	case:
+		g.cash -= p
+		g.masters_bought += 1
+		g.master_on_shelf, g.shelf_passes = true, 0
+		say(g, "Bought: a new master. It is on the master's shelf.")
+		play(g, .Buy)
+	}
+}
+
 buy :: proc(g: ^Game, u: Upgrade) {
 	e := CATALOGUE[u]
 	switch {
@@ -1091,6 +1241,8 @@ buy :: proc(g: ^Game, u: Upgrade) {
 			// The back copier comes with its own master, played to the end.
 			g.lines[1] = {}
 			g.lines[1].master_in, g.lines[1].master_at_end = true, true
+			g.master_passes[1] = 0
+			g.deck_dirt[1] = {}
 		}
 		sayf(g, "Bought: %s.", e.name)
 		play(g, .Buy)
@@ -1113,11 +1265,12 @@ update :: proc(g: ^Game, dt: f32) {
 			if ln.copying <= 0 {
 				ln.copying = 0
 				ln.master_at_end = true
-				for &dk in ln.decks {
+				for &dk, d in ln.decks {
 					if !dk.recording {continue}
 					dk.recording = false
 					dk.tape, dk.at_end = .Copy, true
 					g.copies += 1
+					g.deck_dirt[l][d] += 1
 				}
 				play(g, .Copied)
 			}
@@ -1130,12 +1283,18 @@ update :: proc(g: ^Game, dt: f32) {
 				play(g, .Rewound)
 			}
 		}
-		for &dk in ln.decks {
+		for &dk, d in ln.decks {
 			if dk.rewind > 0 {
 				dk.rewind -= dt
 				if dk.rewind <= 0 {
 					dk.rewind = 0
 					dk.at_end = false
+					if dk.tape == .Cleaner {
+						// The cleaning tape is used up.
+						dk.tape = .Empty
+						g.deck_dirt[l][d] = 0
+						say(g, "Heads cleaned.")
+					}
 					play(g, .Rewound)
 				}
 			}
@@ -1262,7 +1421,7 @@ operate :: proc(g: ^Game) {
 				}
 				return
 			}
-			if dk.tape == .Empty && ln.copying == 0 && g.blanks > 0 {
+			if dk.tape == .Empty && ln.copying == 0 && g.blanks > 0 && !dirty(g, l, d) {
 				g.blanks -= 1
 				dk.tape = .Blank
 				return
@@ -1276,7 +1435,7 @@ operate :: proc(g: ^Game) {
 			// Every deck loaded, or out of blanks with at least one in.
 			empty, blank := false, false
 			for d in 0 ..< deck_count(g) {
-				if ln.decks[d].tape == .Empty {empty = true}
+				if ln.decks[d].tape == .Empty && !dirty(g, l, d) {empty = true}
 				if ln.decks[d].tape == .Blank {blank = true}
 			}
 			if !empty || (g.blanks == 0 && blank) {
@@ -1298,6 +1457,7 @@ deck_position :: proc(g: ^Game, l, d: int) -> f32 {
 	ln := &g.lines[l]
 	dk := &ln.decks[d]
 	if dk.recording {return 1 - ln.copying / ln.copy_len}
+	if dk.tape == .Cleaner {return dk.rewind / CLEAN_SECONDS}
 	if dk.rewind > 0 {return min(dk.rewind / rewind_seconds(g), 1)}
 	return 1 if dk.at_end else 0
 }
@@ -1310,31 +1470,45 @@ describe :: proc(g: ^Game) -> string {
 	case .None:
 		return ""
 	case .Master_Shelf:
-		return "Master's shelf: the master." if g.master_on_shelf else "Master's shelf: empty."
+		switch {
+		case !g.master_on_shelf:
+			return "Master's shelf: empty."
+		case worn(g.shelf_passes):
+			return "Master's shelf: a worn master."
+		}
+		return fmt.bprintf(b, "Master's shelf: the master, %d copies left in it.", MASTER_PASSES - g.shelf_passes)
 	case .Master_Deck:
 		ln := &g.lines[sp.line]
+		left := MASTER_PASSES - g.master_passes[sp.line]
 		switch {
 		case !ln.master_in:
 			return "Master deck: empty."
 		case ln.copying > 0:
-			return "Master deck: playing."
+			return fmt.bprintf(b, "Master deck: playing. %d copies left in it.", left)
 		case ln.master_rewind > 0:
 			return fmt.bprintf(b, "Master deck: rewinding, %ds.", int(ln.master_rewind + 0.99))
+		case left <= 0:
+			return "Master deck: worn out. Take it to the shelf to throw it out."
 		case ln.master_at_end:
-			return "Master deck: at the end. Press to rewind."
+			return fmt.bprintf(b, "Master deck: at the end. Press to rewind. %d left.", left)
 		case sp.line != 0:
-			return "Master deck: rewound."
+			return fmt.bprintf(b, "Master deck: rewound, %d copies left in it.", left)
 		}
-		return "Master deck: rewound. Press to take it out."
+		return fmt.bprintf(b, "Master deck: rewound, %d left. Press to take it out.", left)
 	case .Copy_Button:
 		ln := &g.lines[sp.line]
 		if ln.copying > 0 {return fmt.bprintf(b, "COPY: copying, %ds left.", int(ln.copying + 0.99))}
 		return "COPY: press to copy every blank."
 	case .Copy_Deck:
 		dk := &g.lines[sp.line].decks[sp.deck]
+		clean := HEAD_COPIES - g.deck_dirt[sp.line][sp.deck]
 		switch {
+		case dk.tape == .Cleaner:
+			return fmt.bprintf(b, "Copy deck: cleaning, %ds.", int(dk.rewind + 0.99))
+		case dk.tape == .Empty && clean <= 0:
+			return "Copy deck: dirty heads. Load a cleaning tape."
 		case dk.tape == .Empty:
-			return "Copy deck: empty."
+			return fmt.bprintf(b, "Copy deck: empty. Clean for %d more.", clean)
 		case dk.recording:
 			return "Copy deck: recording."
 		case dk.rewind > 0:
@@ -1347,6 +1521,8 @@ describe :: proc(g: ^Game) -> string {
 			return "Copy deck: a copy, at the end. Press to rewind."
 		}
 		return "Copy deck: a copy, rewound. Press to take it out."
+	case .Cleaners:
+		return fmt.bprintf(b, "Cleaning tapes: %d.", g.cleaners) if g.cleaners > 0 else "Cleaning tapes: none. Buy more at the order desk."
 	case .Blanks:
 		return fmt.bprintf(b, "Blank tapes: %d.", g.blanks) if g.blanks > 0 else "Blank tapes: none. Buy more at the order desk."
 	case .Sleeves:
@@ -1400,6 +1576,10 @@ take_sounds :: proc(g: ^Game) -> []Sound {
 save_ok :: proc(g: ^Game, n: int) -> bool {
 	switch {
 	case n == size_of(Game) && g.version == SAVE_VERSION:
+		return true
+	case n == V4_SIZE && g.version == 4:
+		// The money sinks start fresh: clean heads, unworn masters, Better copies not bought.
+		g.version = SAVE_VERSION
 		return true
 	case n == V2_SIZE && g.version == 2, n == V3_SIZE && g.version == 3:
 		g.version = SAVE_VERSION

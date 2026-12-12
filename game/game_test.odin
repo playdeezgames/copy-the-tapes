@@ -311,14 +311,156 @@ orders_pay_when_filled :: proc(t: ^testing.T) {
 	ship_one(t, &g)
 	ship_one(t, &g)
 	testing.expect_value(t, g.orders_filled, 3)
-	testing.expect_value(t, g.cash, 100 + 150 + 200)
+	testing.expect_value(t, g.cash, 300) // a box pays the same whatever the order (December 12, 2026)
 	testing.expect_value(t, order_boxes(&g), 2) // the fourth order wants two boxes
 	ship_one(t, &g)
 	testing.expect_value(t, g.orders_filled, 3)
 	testing.expect_value(t, g.order_shipped, 1)
 	ship_one(t, &g)
 	testing.expect_value(t, g.orders_filled, 4)
-	testing.expect_value(t, g.cash, 450 + 2 * 250)
+	testing.expect_value(t, g.cash, 300 + 2 * 100)
+}
+
+@(test)
+better_copies_raise_box_pay :: proc(t: ^testing.T) {
+	g := playing()
+	buy_quality(&g)
+	testing.expect_value(t, g.message, "Not enough cash.")
+	testing.expect_value(t, g.quality, 0)
+	g.cash = 1000
+	testing.expect_value(t, quality_price(&g), QUALITY_PRICE)
+	buy_quality(&g)
+	testing.expect_value(t, g.quality, 1)
+	testing.expect_value(t, g.cash, 1000 - QUALITY_PRICE)
+	testing.expect_value(t, box_pay(&g), BOX_PAY + QUALITY_PAY)
+	testing.expect_value(t, quality_price(&g), QUALITY_PRICE * 8 / 5) // each level costs more
+	before := g.cash
+	ship_one(t, &g)
+	testing.expect_value(t, g.cash, before + BOX_PAY + QUALITY_PAY)
+}
+
+// Puts the master in line 0's deck, rewound, with passes played, and a blank in deck 0.
+ready_to_copy :: proc(g: ^Game, passes: int) {
+	g.master_on_shelf = false
+	g.lines[0].master_in, g.lines[0].master_at_end = true, false
+	g.master_passes[0] = passes
+	g.lines[0].decks[0].tape = .Blank
+}
+
+@(test)
+dirty_heads_refuse_until_cleaned :: proc(t: ^testing.T) {
+	g := playing()
+	ready_to_copy(&g, 0)
+	g.deck_dirt[0][0] = HEAD_COPIES - 1
+	go(t, &g, .Copy_Button)
+	press(&g, .Action)
+	advance(&g, COPY_SECONDS + 0.1)
+	testing.expect_value(t, g.deck_dirt[0][0], HEAD_COPIES) // the copy that made it dirty still counts
+	testing.expect(t, dirty(&g, 0, 0))
+	g.lines[0].decks[0] = {} // the copy taken away
+	g.lines[0].master_at_end = false
+	go(t, &g, .Blanks)
+	press(&g, .Action)
+	go(t, &g, .Copy_Deck)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "The heads are dirty. Run a cleaning tape.")
+	testing.expect_value(t, g.held, Held.Blank) // refused
+	g.held, g.held_n = .None, 0
+	// A blank already in a dirty deck is not copied either.
+	g.lines[0].decks[0].tape = .Blank
+	go(t, &g, .Copy_Button)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "The heads are dirty. Run a cleaning tape.")
+	testing.expect_value(t, g.lines[0].copying, 0)
+	g.lines[0].decks[0].tape = .Empty
+	// No cleaning tapes to start; three are bought.
+	go(t, &g, .Cleaners)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "Out of cleaning tapes. Buy more at the order desk.")
+	g.cash = 10
+	restock(&g, .Cleaners)
+	testing.expect_value(t, g.cleaners, 3)
+	testing.expect_value(t, g.cash, 4)
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.Cleaner)
+	testing.expect_value(t, g.held_n, 1) // one copy deck
+	go(t, &g, .Copy_Deck)
+	press(&g, .Action)
+	testing.expect_value(t, g.lines[0].decks[0].tape, Deck_Tape.Cleaner)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "It is cleaning.")
+	advance(&g, CLEAN_SECONDS + 0.1)
+	testing.expect_value(t, g.lines[0].decks[0].tape, Deck_Tape.Empty) // used up
+	testing.expect_value(t, g.deck_dirt[0][0], 0)
+	testing.expect_value(t, g.cleaners, 2)
+	// A clean deck refuses a cleaning tape.
+	go(t, &g, .Cleaners)
+	press(&g, .Action)
+	go(t, &g, .Copy_Deck)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "The heads are clean.")
+}
+
+@(test)
+master_wears_out_and_is_replaced :: proc(t: ^testing.T) {
+	g := playing()
+	ready_to_copy(&g, MASTER_PASSES - 1)
+	go(t, &g, .Copy_Button)
+	press(&g, .Action)
+	testing.expect(t, g.lines[0].copying > 0) // the last pass
+	testing.expect_value(t, g.master_passes[0], MASTER_PASSES)
+	advance(&g, COPY_SECONDS + REWIND_SECONDS + 0.2)
+	go(t, &g, .Master_Deck)
+	press(&g, .Action) // rewind
+	advance(&g, REWIND_SECONDS + 0.1)
+	g.lines[0].decks[0] = {tape = .Blank}
+	go(t, &g, .Copy_Button)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "The master is worn out. Buy a new one at the order desk.")
+	testing.expect_value(t, g.lines[0].copying, 0)
+	// A new one, on the shelf; another can't be bought while it waits there.
+	g.cash = 200
+	testing.expect_value(t, master_price(&g), MASTER_PRICE)
+	buy_master(&g)
+	testing.expect(t, g.master_on_shelf)
+	testing.expect_value(t, g.cash, 200 - MASTER_PRICE)
+	testing.expect_value(t, master_price(&g), MASTER_PRICE * 3 / 2)
+	buy_master(&g)
+	testing.expect_value(t, g.message, "A master is on the shelf already.")
+	testing.expect_value(t, g.masters_bought, 1)
+	// Swap: the worn one out of the deck, onto the shelf (thrown out), the new one into the hands.
+	go(t, &g, .Master_Deck)
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.Master)
+	go(t, &g, .Master_Shelf)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "Threw out the worn master. Took the new one.")
+	testing.expect_value(t, g.held, Held.Master)
+	testing.expect_value(t, g.held_passes, 0)
+	testing.expect(t, !g.master_on_shelf)
+	go(t, &g, .Master_Deck)
+	press(&g, .Action)
+	testing.expect_value(t, g.master_passes[0], 0)
+	go(t, &g, .Copy_Button)
+	press(&g, .Action)
+	testing.expect(t, g.lines[0].copying > 0)
+	testing.expect_value(t, g.master_passes[0], 1)
+}
+
+@(test)
+back_room_master_comes_out_only_when_worn :: proc(t: ^testing.T) {
+	g := playing()
+	g.cash = 2000
+	g.orders_filled = 8
+	buy(&g, .Back_Room)
+	g.lines[1].master_at_end = false
+	go(t, &g, .Master_Deck, 1)
+	press(&g, .Action)
+	testing.expect_value(t, g.message, "This master stays in its deck.")
+	g.master_passes[1] = MASTER_PASSES
+	press(&g, .Action)
+	testing.expect_value(t, g.held, Held.Master)
+	testing.expect(t, !g.lines[1].master_in)
 }
 
 // Moves the catalogue's selection to an upgrade; false if it is not listed.
@@ -326,7 +468,7 @@ select :: proc(g: ^Game, u: Upgrade) -> bool {
 	items: [SHOP_MAX]Shop_Item
 	n := shop_items(g, items[:])
 	for i in 0 ..< n {
-		if !items[i].is_supply && items[i].upgrade == u {
+		if items[i].kind == .Upgrade && items[i].upgrade == u {
 			g.shop_sel = i
 			return true
 		}
@@ -539,6 +681,12 @@ version_2_save_reads_with_new_supplies :: proc(t: ^testing.T) {
 	testing.expect_value(t, g.sleeved_n, 1)
 	testing.expect_value(t, g.held_n, 1)
 	testing.expect(t, save_ok(&g, size_of(Game)))
+	// A version 4 save: the money sinks start fresh.
+	g.version = 4
+	testing.expect(t, save_ok(&g, V4_SIZE))
+	testing.expect_value(t, g.version, SAVE_VERSION)
+	testing.expect_value(t, g.quality, 0)
+	testing.expect_value(t, g.master_passes[0], 0)
 	g.version = 1
 	testing.expect(t, !save_ok(&g, size_of(Game)))
 }

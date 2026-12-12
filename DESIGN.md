@@ -113,7 +113,8 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
 - **Layout.** The copier moved one cell west to make room for four decks: master's shelf in the north-west
   corner (reached from the cell south of it), master deck, COPY, copy decks 1 to 4. West wall: blanks, flat
   sleeves, sleeve table, the order desk. East wall: flat boxes, box table, belt, the rewinder once bought.
-- **Orders.** One at a time. Order k (from 1) wants 1 + (k - 1) / 3 boxes and pays 100 + 50 (k - 1) a box.
+- **Orders.** One at a time. Order k (from 1) wants 1 + (k - 1) / 3 boxes and pays 100 + 50 (k - 1) a box
+  (superseded December 12, 2026: a box pays $100 plus what Better copies adds; see Money sinks).
   Every box off the belt counts; a filled order pays, with a chime. Endless, as before.
 - **The order desk.** Pressing opens the catalogue: Up/Down choose, Space buys (or Leave), turning or
   sidestepping leaves. Locked lines say how many orders unlock them; a level is listed once the one before it
@@ -167,3 +168,23 @@ The agent's proposed build is in the vault note (Games/Copy the Tapes.md), not a
   sleeve and onto the sleeved stack, as long as a folded sleeve is there.
 - `SAVE_VERSION` 4 appends `held_n` and `sleeved_n`; version 2 and 3 saves carry over (a sleeved copy in the
   working spot joins the sleeved stack).
+
+### Money sinks (December 12, 2026; the user's three ideas, the agent's numbers)
+- The user: "i think we need to pay to get a better payout for a box ... i like the head cleaning idea ... the
+  master tape will wear out after a particular number of times copied. new master tapes should cost an
+  accelerating amount." Their picks: pay goes up only when bought; a dirty deck refuses to copy; a master wears
+  per COPY press; a new master arrives on the shelf and the player swaps it.
+- **Pay.** A box pays a flat $100, whatever the order. **Better copies** at the order desk, repeatable, adds $25
+  a box per level; it costs $150, then 8/5 of the last each time ($240, $384, $614 ...).
+- **Dirty heads.** A copy deck records 24 copies, then its heads are dirty: a red lamp lights by its window,
+  it takes no blank, and COPY leaves it out ("The heads are dirty. Run a cleaning tape."). **Cleaning tapes**
+  are a supply, 3 for $6, none to start, on a shelf on the east wall by the copy decks (the west cell there is
+  the only way to the master's shelf). One loaded into a dirty deck runs 5 s and is used up; a clean deck refuses
+  one. The copier operator does not clean and loads no blank into a dirty deck: cleaning stays the player's.
+- **Master wear.** A master lasts 40 COPY presses, however many decks record; then COPY refuses ("The master is
+  worn out. Buy a new one at the order desk.") and the master deck's lamp lights. **New master tape** costs $50,
+  then 3/2 of the last ($75, $112, $168 ...), and goes on the master's shelf, so it can't be bought while one
+  waits there. A worn master taken to the shelf is thrown out, and the new one comes into the hands. The back
+  room's master, which otherwise stays in its deck, comes out when worn.
+- `SAVE_VERSION` 5 appends the new fields; a version 4 save carries over with clean decks, unworn masters and
+  Better copies at 0 (and its pay drops to $100 a box).
