@@ -226,3 +226,17 @@ draw each scene, staged through the QA exports (`qa_own`, `qa_tables` and `qa_ho
 copies past the west wall's tables, the copier at work, folding at the sleeve table, the last tape into a box,
 the helpers at the east wall, dirty heads with a cleaning tape in hand, the order desk's catalogue, the title.
 The banner is the east wall without helpers, cut below the HUD. Nothing is uploaded without the user's yes.
+
+## OpenGame preview checks (December 12, 2026)
+
+Played the private preview in Chrome. It runs, and mouse walk, turn and use work. Two findings:
+
+- **Dead margins (fixed).** OpenGame's frame is 1144x644 on a wide window; the canvas is a whole-number zoom
+  (3x, 960x600), so 92 pixels a side were margin of the game's own colour where clicks did nothing. A player
+  clicking "the sides" to turn hit them. The page now listens for clicks everywhere (links, buttons and the
+  footer excepted) and counts a margin as the canvas's nearest edge.
+- **Saves in the preview.** The private preview runs on a new `p-` origin each load, so localStorage cannot
+  carry a save across reloads there. The published game has one origin; check saves after publishing.
+
+OpenGame's 3440x1440 size could not be tried on this screen; the frame is the site's own (1144x644 at 2560
+wide), so the game sees the same frame at every wide size.

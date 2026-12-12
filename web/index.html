@@ -253,11 +253,16 @@
     if (!e.repeat || cmd <= BACK) send(cmd); // held arrows keep walking
   });
   // Touch or click: left quarter turns left, right quarter turns right, the middle's top half walks
-  // forward and its bottom half is the action (use whatever is faced).
-  cv.addEventListener("pointerdown", (e) => {
+  // forward and its bottom half is the action (use whatever is faced). The whole page listens, not
+  // just the canvas: the canvas is a whole-number zoom, and the margins round it (the same colour as
+  // the game, so they look like the game) count as its nearest edge (December 12, 2026: OpenGame's
+  // 1144x644 frame left 92 dead pixels a side).
+  addEventListener("pointerdown", (e) => {
+    if (e.target.closest && e.target.closest("a, button, footer")) return;
     e.preventDefault();
     const r = cv.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    const x = clamp((e.clientX - r.left) / r.width), y = clamp((e.clientY - r.top) / r.height);
     // On the title, the bottom strip (under "Press Space or click to start") opens About.
     if (ex().on_title && ex().on_title() && y > 0.8) send(ABOUT);
     else if (x < 0.25) send(TURN_LEFT);
