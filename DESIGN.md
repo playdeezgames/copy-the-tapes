@@ -240,3 +240,25 @@ Played the private preview in Chrome. It runs, and mouse walk, turn and use work
 
 OpenGame's 3440x1440 size could not be tried on this screen; the frame is the site's own (1144x644 at 2560
 wide), so the game sees the same frame at every wide size.
+
+## Master economy QA (December 13, 2026)
+
+The user asked for a QA round on whether master prices outgrow earnings. `soak_master_economy` in
+`game/qa_soak_test.odin` (run by `tools/qa-soak.sh`) plays the money forward one master's life at a time with
+the game's own prices: 40 COPY presses on every deck of a line become boxes at `box_pay`; supplies and
+cleaning tapes are paid at catalogue prices; after each life the player buys every unlocked upgrade the
+cash covers, then Better copies while the next master's price stays covered, then the new master.
+
+Findings, numbers unchanged:
+- **Prices outgrow earnings at the 8th master.** A life earns about $600 to $700 on three decks ($860 at most
+  on four, before Better copies); the 8th master costs $850 and each next one 3/2 of that (1,275, 1,912,
+  2,868, ...). From there every master costs more than its life earns, about 2 hours of machine time in
+  (walking not counted). Better copies cannot catch up: it adds $25 a box a level while its price grows 8/5.
+- **No hard trap:** a worn master is sold on account, so copying never stops, but the debt then grows without
+  end and no upgrade or Better copies can be bought again.
+- **32-bit overflow on the web build:** `int` is 32 bits on `js_wasm32`. In the model the debt passes
+  -2.1 billion near the 41st master and `master_price`'s `p * 3 / 2` wraps negative near the 42nd. Far off
+  (10+ hours of machine time), but any cap on the master price removes it.
+- Leaderboard and achievements: skipped for now (the user, December 13, 2026).
+
+The fix is the user's call (the prices are provisional agent picks).

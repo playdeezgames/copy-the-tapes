@@ -293,3 +293,73 @@ soak_money_traps :: proc(t: ^testing.T) {
 		fmt.printf("master %d costs $%d; 40 passes on 4 decks earn $%d at Better copies 5\n", n + 1, master_price(&h), earns)
 	}
 }
+
+// The master economy (December 13, 2026, the user's question whether master prices outgrow earnings): plays
+// the money forward one master's life at a time with the game's own prices and pay. Each life is
+// MASTER_PASSES COPY presses on every copy deck of one line; the copies become boxes, which pay into orders.
+// Supplies and cleaning tapes are bought at catalogue prices as used (on account when short). After each
+// life the player buys every unlocked upgrade the cash covers, in catalogue order, then Better copies while
+// the cash covers it with the next master's price kept back, then the new master (on account if short).
+// Walking and carrying are not modelled: the time printed is machine time alone, a floor.
+@(test)
+soak_master_economy :: proc(t: ^testing.T) {
+	when !QA_SOAK {return}
+	g := playing()
+	g.cash = 0
+	copies := 0 // copies made and not yet boxed
+	machine: f32 = 0 // seconds of copying and master rewinding, lines in parallel
+	pack_left := [Supply]int{.Blanks = START_BLANKS, .Sleeves = START_SLEEVES, .Boxes = START_BOXES, .Cleaners = START_CLEANERS}
+	use :: proc(g: ^Game, left: ^[Supply]int, sp: Supply, n: int) {
+		for _ in 0 ..< n {
+			if left[sp] == 0 {
+				g.cash -= SUPPLIES[sp].price
+				left[sp] = SUPPLIES[sp].count
+			}
+			left[sp] -= 1
+		}
+	}
+	fmt.printf("life  line decks quality  master$  earned  cash-after  orders  machine-h\n")
+	life := 0
+	losing := 0
+	for life < 60 {
+		for l in 0 ..< line_count(&g) {
+			life += 1
+			before := g.cash
+			made := MASTER_PASSES * deck_count(&g)
+			use(&g, &pack_left, .Blanks, made)
+			use(&g, &pack_left, .Sleeves, made)
+			g.cash -= (made + HEAD_COPIES - 1) / HEAD_COPIES * SUPPLIES[.Cleaners].price / SUPPLIES[.Cleaners].count
+			copies += made
+			for copies >= BOX_TAPES {
+				copies -= BOX_TAPES
+				use(&g, &pack_left, .Boxes, 1)
+				g.cash += box_pay(&g)
+				g.order_shipped += 1
+				if g.order_shipped >= order_boxes(&g) {
+					g.order_shipped = 0
+					g.orders_filled += 1
+				}
+			}
+			if l == line_count(&g) - 1 {
+				machine += f32(MASTER_PASSES) * (copy_seconds(&g) + rewind_seconds(&g))
+			}
+			earned := g.cash - before
+			for u in Upgrade {
+				if !has(&g, u) && unlocked(&g, u) && g.cash >= CATALOGUE[u].price {
+					g.cash -= CATALOGUE[u].price
+					g.owned += {u}
+				}
+			}
+			for g.cash - quality_price(&g) >= master_price(&g) {
+				g.cash -= quality_price(&g)
+				g.quality += 1
+			}
+			price := master_price(&g)
+			if price > earned {losing += 1}
+			g.cash -= price
+			g.masters_bought += 1
+			fmt.printf("%4d  %4d %5d %7d %8d %7d %11d %7d %10.1f\n", life, l + 1, deck_count(&g), g.quality, price, earned, g.cash, g.orders_filled, machine / 3600)
+		}
+	}
+	fmt.printf("lives whose next master cost more than the life earned: %d of %d\n", losing, life)
+}
