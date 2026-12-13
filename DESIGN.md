@@ -261,4 +261,7 @@ Findings, numbers unchanged:
   (10+ hours of machine time), but any cap on the master price removes it.
 - Leaderboard and achievements: skipped for now (the user, December 13, 2026).
 
-The fix is the user's call (the prices are provisional agent picks).
+**Fix (the user, December 13, 2026, "Yes, cap at $400"):** `MASTER_PRICE_MAX :: 400`; `master_price` climbs by
+3/2 and stops there (50, 75, 112, 168, 252, 378, then 400 for good), so it never overflows. Test
+`master_price_capped`. Rerun: no master in 60 lives costs more than its life earns; Better copies reaches 13
+and a life earns about $4,100 by the 59th.

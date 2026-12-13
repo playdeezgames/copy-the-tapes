@@ -848,3 +848,16 @@ rewinder_takes_a_rewound_copy_back :: proc(t: ^testing.T) {
 	press(&g, .Action)
 	testing.expect_value(t, g.held_n, 2)
 }
+
+// Master prices climb by 3/2 and stop at MASTER_PRICE_MAX (the user, December 13, 2026), never wrapping.
+@(test)
+master_price_capped :: proc(t: ^testing.T) {
+	g := playing()
+	want := [?]int{50, 75, 112, 168, 252, 378, 400, 400}
+	for w, n in want {
+		g.masters_bought = n
+		testing.expect_value(t, master_price(&g), w)
+	}
+	g.masters_bought = 1_000_000
+	testing.expect_value(t, master_price(&g), MASTER_PRICE_MAX)
+}

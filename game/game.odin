@@ -50,6 +50,9 @@ HEAD_COPIES :: 24 // copies a deck records before its heads are dirty
 CLEAN_SECONDS :: 5 // a cleaning tape's run
 MASTER_PASSES :: 40 // COPY presses a master lasts
 MASTER_PRICE :: 50 // the first new master; each next costs 3/2 of the last
+// ... up to this (the user, December 13, 2026, after QA found uncapped prices outgrew what a master earns
+// at the 8th master and overflowed 32-bit ints near the 42nd).
+MASTER_PRICE_MAX :: 400
 START_CLEANERS :: 0
 
 Station :: enum u8 {
@@ -460,7 +463,10 @@ quality_price :: proc(g: ^Game) -> int {
 
 master_price :: proc(g: ^Game) -> int {
 	p := MASTER_PRICE
-	for _ in 0 ..< g.masters_bought {p = p * 3 / 2}
+	for _ in 0 ..< g.masters_bought {
+		p = p * 3 / 2
+		if p >= MASTER_PRICE_MAX {return MASTER_PRICE_MAX}
+	}
 	return p
 }
 
