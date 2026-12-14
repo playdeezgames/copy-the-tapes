@@ -315,3 +315,9 @@ $125, not $100."). Notes:
   round it (on purpose: the only free wall cell, December 12, 2026).
 - The first screen shows the copier; nothing says to start at the master's shelf, but the title's
   "Copy the master. Rewind. ..." and the facing lines get a player there.
+
+**Nits fixed (the user, December 14, 2026, "fix the nits"):** counts take the singular with one (`counted` in
+`game/game.odin`: "1 sleeve ready, 1 sleeved copy", "1 copy left in it", "0 of 1 box", the rewinder's "1
+slot", and the catalogue's "Order 1: 0 of 1 box shipped"; test `counts_take_the_singular`), and the play
+view's bottom line (messages and facing lines) is drawn on a dark backing (`backed_line` in
+`src/web/main.odin`), so the box table's edge no longer runs through it. Checked in the browser.

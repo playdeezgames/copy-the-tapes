@@ -564,6 +564,10 @@ faced_spot :: proc(g: ^Game) -> Spot {
 
 faced_station :: proc(g: ^Game) -> Station {return faced_spot(g).st}
 
+// "1 copy", "2 copies": a count with its noun (December 14, 2026, after the playthrough found "1 sleeves
+// ready").
+counted :: proc(b: []u8, n: int, one, many: string) -> string {return fmt.bprintf(b, "%d %s", n, one if n == 1 else many)}
+
 say :: proc(g: ^Game, text: string) {
 	g.message = text
 	g.message_t = 2.5
@@ -1549,7 +1553,8 @@ describe :: proc(g: ^Game) -> string {
 		case worn(g.shelf_passes):
 			return "Master's shelf: a worn master."
 		}
-		return fmt.bprintf(b, "Master's shelf: the master, %d copies left in it.", MASTER_PASSES - g.shelf_passes)
+		c: [16]u8
+		return fmt.bprintf(b, "Master's shelf: the master, %s left in it.", counted(c[:], MASTER_PASSES - g.shelf_passes, "copy", "copies"))
 	case .Master_Deck:
 		ln := &g.lines[sp.line]
 		left := MASTER_PASSES - g.master_passes[sp.line]
@@ -1557,7 +1562,8 @@ describe :: proc(g: ^Game) -> string {
 		case !ln.master_in:
 			return "Master deck: empty."
 		case ln.copying > 0:
-			return fmt.bprintf(b, "Master deck: playing. %d copies left in it.", left)
+			c: [16]u8
+			return fmt.bprintf(b, "Master deck: playing. %s left in it.", counted(c[:], left, "copy", "copies"))
 		case ln.master_rewind > 0:
 			return fmt.bprintf(b, "Master deck: rewinding, %ds.", int(ln.master_rewind + 0.99))
 		case left <= 0:
@@ -1565,7 +1571,8 @@ describe :: proc(g: ^Game) -> string {
 		case ln.master_at_end:
 			return fmt.bprintf(b, "Master deck: at the end. Press to rewind. %d left.", left)
 		case sp.line != 0:
-			return fmt.bprintf(b, "Master deck: rewound, %d copies left in it.", left)
+			c: [16]u8
+			return fmt.bprintf(b, "Master deck: rewound, %s left in it.", counted(c[:], left, "copy", "copies"))
 		}
 		return fmt.bprintf(b, "Master deck: rewound, %d left. Press to take it out.", left)
 	case .Copy_Button:
@@ -1607,7 +1614,8 @@ describe :: proc(g: ^Game) -> string {
 			return fmt.bprintf(b, "Sleeve table: folding, %d of %d. %d ready, %d sleeved.", g.sleeve_folds, SLEEVE_FOLDS, g.sleeves_ready, g.sleeved_n)
 		}
 		if g.sleeves_ready == 0 && g.sleeved_n == 0 {return "Sleeve table: empty."}
-		return fmt.bprintf(b, "Sleeve table: %d sleeves ready, %d sleeved copies.", g.sleeves_ready, g.sleeved_n)
+		r, c: [24]u8
+		return fmt.bprintf(b, "Sleeve table: %s ready, %s.", counted(r[:], g.sleeves_ready, "sleeve", "sleeves"), counted(c[:], g.sleeved_n, "sleeved copy", "sleeved copies"))
 	case .Box_Table:
 		switch g.box {
 		case .Empty:
@@ -1625,14 +1633,16 @@ describe :: proc(g: ^Game) -> string {
 	case .Belt:
 		return "Belt: busy." if g.belt > 0 else "Belt: out to the boxes."
 	case .Order_Desk:
-		return fmt.bprintf(b, "Order desk: %d of %d boxes for $%d. Press to shop.", g.order_shipped, order_boxes(g), order_pay(g))
+		c: [16]u8
+		return fmt.bprintf(b, "Order desk: %d of %s for $%d. Press to shop.", g.order_shipped, counted(c[:], order_boxes(g), "box", "boxes"), order_pay(g))
 	case .Rewinder:
 		ready, busy := 0, 0
 		for i in 0 ..< rewinder_slots(g) {
 			s := &g.rewinder[i]
 			if s.full && s.t == 0 {ready += 1} else if s.full {busy += 1}
 		}
-		return fmt.bprintf(b, "Rewinder: %d rewound, %d rewinding, %d slots.", ready, busy, rewinder_slots(g))
+		c: [16]u8
+		return fmt.bprintf(b, "Rewinder: %d rewound, %d rewinding, %s.", ready, busy, counted(c[:], rewinder_slots(g), "slot", "slots"))
 	}
 	return ""
 }

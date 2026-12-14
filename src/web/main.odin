@@ -1246,10 +1246,10 @@ draw_hud :: proc() {
 		return
 	}
 	if g.message != "" {
-		text(W / 2, H - 6, g.message, HILITE, 1, true)
+		backed_line(H - 6, g.message, HILITE)
 	} else {
 		d := game.describe(g)
-		if d != "" {text(W / 2, H - 6, d, DIM, 1, true)}
+		if d != "" {backed_line(H - 6, d, DIM)}
 	}
 }
 
@@ -1260,7 +1260,8 @@ draw_shop :: proc() {
 	buf: [96]u8
 	fill_band(26, 168)
 	text(W / 2, 38, "ORDER DESK", HILITE, 1, true)
-	text(W / 2, 50, fmt.bprintf(buf[:], "Order %d: %d of %d boxes shipped, pays $%d", g.orders_filled + 1, g.order_shipped, game.order_boxes(g), game.order_pay(g)), TEXT, 1, true)
+	cbuf: [16]u8
+	text(W / 2, 50, fmt.bprintf(buf[:], "Order %d: %d of %s shipped, pays $%d", g.orders_filled + 1, g.order_shipped, game.counted(cbuf[:], game.order_boxes(g), "box", "boxes"), game.order_pay(g)), TEXT, 1, true)
 	if g.cash >= 0 {
 		text(W / 2, 60, fmt.bprintf(buf[:], "Cash $%d   Orders filled %d", g.cash, g.orders_filled), TEXT, 1, true)
 	} else {
@@ -1336,6 +1337,17 @@ draw_shop :: proc() {
 	} else {
 		text(W / 2, 188, "Up/Down: choose   Space: buy   Turn: leave", DIM, 1, true)
 	}
+}
+
+// A centred line of text on a dark backing, so the scene's lines don't run through it (December 14, 2026,
+// after the playthrough found the box table's edge crossing its line). The width is estimated: m5x7 is
+// about 5 px a character.
+backed_line :: proc(y: f32, s: string, rgb: u32) {
+	w := f32(len(s)) * 5 + 12
+	x0, x1 := max(0, W / 2 - w / 2), min(W, W / 2 + w / 2)
+	pts := [8]f32{x0, y - 9, x1, y - 9, x1, y + 3, x0, y + 3}
+	poly(&pts[0], 4, BG, 0.85, BG, false)
+	text(W / 2, y, s, rgb, 1, true)
 }
 
 fill_band :: proc(y, h: f32) {

@@ -861,3 +861,17 @@ master_price_capped :: proc(t: ^testing.T) {
 	g.masters_bought = 1_000_000
 	testing.expect_value(t, master_price(&g), MASTER_PRICE_MAX)
 }
+
+// Counts read right with one of a thing (December 14, 2026).
+@(test)
+counts_take_the_singular :: proc(t: ^testing.T) {
+	g := playing()
+	g.sleeves_ready, g.sleeved_n = 1, 1
+	g.px, g.pz, g.facing = 1, 4, .West
+	testing.expect_value(t, describe(&g), "Sleeve table: 1 sleeve ready, 1 sleeved copy.")
+	g.sleeves_ready, g.sleeved_n = 2, 0
+	testing.expect_value(t, describe(&g), "Sleeve table: 2 sleeves ready, 0 sleeved copies.")
+	g.shelf_passes = MASTER_PASSES - 1
+	g.px, g.pz, g.facing = 0, 1, .North
+	testing.expect_value(t, describe(&g), "Master's shelf: the master, 1 copy left in it.")
+}
