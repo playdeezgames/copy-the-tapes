@@ -1064,10 +1064,29 @@ draw_cell :: proc(x, z: int) {
 		c := table(x, z, hi(faced, FURNITURE))
 		// At the back (by the wall), folded sleeves to the north and sleeved copies to the south; the
 		// working spot, where a flat sleeve is folded, at the front.
+		// The three are painted far to near from where the camera stands, so a nearer stack is never
+		// drawn under a farther one (the user, December 14, 2026: from the COPY button, looking south, the
+		// sleeved copies were drawn over the folded sleeves).
 		ready := g.sleeves_ready - (1 if sleeve_finishing else 0)
-		for i in 0 ..< ready {sleeve_on({c.x - 0.25, c.y + f32(i) * (SLEEVE_H + 0.003), c.z - 0.2}, game.SLEEVE_FOLDS, false)}
-		for i in 0 ..< g.sleeved_n {sleeve_on({c.x - 0.25, c.y + f32(i) * (SLEEVE_H + 0.003), c.z + 0.2}, game.SLEEVE_FOLDS, true)}
-		if g.sleeve == .Flat || sleeve_finishing {sleeve_on({c.x + 0.2, c.y, c.z}, sleeve_shown, false)}
+		spots := [3]V3{{c.x - 0.25, c.y, c.z - 0.2}, {c.x - 0.25, c.y, c.z + 0.2}, {c.x + 0.2, c.y, c.z}}
+		order := [3]int{0, 1, 2}
+		far :: proc(p: V3) -> f32 {return (p.x - cam.pos.x) * (p.x - cam.pos.x) + (p.z - cam.pos.z) * (p.z - cam.pos.z)}
+		for i in 1 ..< 3 {
+			for j := i; j > 0 && far(spots[order[j - 1]]) < far(spots[order[j]]); j -= 1 {
+				order[j - 1], order[j] = order[j], order[j - 1]
+			}
+		}
+		for k in order {
+			p := spots[k]
+			switch k {
+			case 0:
+				for i in 0 ..< ready {sleeve_on({p.x, p.y + f32(i) * (SLEEVE_H + 0.003), p.z}, game.SLEEVE_FOLDS, false)}
+			case 1:
+				for i in 0 ..< g.sleeved_n {sleeve_on({p.x, p.y + f32(i) * (SLEEVE_H + 0.003), p.z}, game.SLEEVE_FOLDS, true)}
+			case 2:
+				if g.sleeve == .Flat || sleeve_finishing {sleeve_on(p, sleeve_shown, false)}
+			}
+		}
 	case .Box_Table:
 		c := table(x, z, hi(faced, FURNITURE))
 		little_box_on(c)

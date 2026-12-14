@@ -321,3 +321,13 @@ $125, not $100."). Notes:
 slot", and the catalogue's "Order 1: 0 of 1 box shipped"; test `counts_take_the_singular`), and the play
 view's bottom line (messages and facing lines) is drawn on a dark backing (`backed_line` in
 `src/web/main.odin`), so the box table's edge no longer runs through it. Checked in the browser.
+
+## Sleeve table draw order (December 14, 2026)
+
+The user, at the COPY button looking south: the sleeved copies were drawn over the folded sleeves. Cells are
+painted far to near, but the sleeve table's three groups (folded sleeves to the north, sleeved copies to the
+south, the working spot at the front) were painted in a fixed order, so from the north the farther sleeved
+stack covered the nearer folded one. They are now sorted by distance from the camera each frame
+(`draw_cell`, `.Sleeve_Table`, in `src/web/main.odin`). Checked in the browser from the COPY button (north)
+and from the south end: the nearer stack is drawn in front from both. No other station holds groups side by
+side.
