@@ -265,3 +265,53 @@ Findings, numbers unchanged:
 3/2 and stops there (50, 75, 112, 168, 252, 378, then 400 for good), so it never overflows. Test
 `master_price_capped`. Rerun: no master in 60 lives costs more than its life earns; Better copies reaches 13
 and a life earns about $4,100 by the 59th.
+
+## Playthrough (December 14, 2026)
+
+At the user's request ("do a good playthrough for me ... make some notes"), standing in for their own play
+to about order 5. Two parts:
+
+**A scripted player** (`soak_playthrough` in `game/qa_play_test.odin`, run by `tools/qa-play.sh`): every move
+a real command at a human pace (`-define:PLAY_PACE_MS`, 300 brisk, 600 relaxed), picking its next job from
+what it sees: keep the copier fed, fold sleeves and boxes while it copies, buy upgrades in a sensible order
+(second deck, faster copier, rewinder, sleeve folder, ...), restock, clean heads, replace worn masters.
+Better copies only once the upgrade list is exhausted, so it never bought any.
+
+| Order | Brisk: reached at | took | Relaxed: reached at | took |
+|---|---|---|---|---|
+| 1 | 12:55 | 12:55 | 16:01 | 16:01 |
+| 2 | 21:39 | 8:43 | 28:11 | 12:09 |
+| 3 | 28:12 | 6:33 | 39:23 | 11:11 |
+| 4 | 42:19 | 14:07 | 61:18 | 21:55 |
+| 5 | 58:00 | 15:40 | 82:58 | 21:39 |
+| 8 | 1:57:57 | 22:02 | 2:47:07 | 30:18 |
+| 10 | 2:35:26 | 21:11 | | |
+| 13 | 3:40:29 | 25:27 | | |
+| 16 | 5:03:04 | 31:44 | | |
+| 20 | 7:08:11 | 31:20 | | |
+
+- No stuck state and not one refusal in either run (about 67,000 presses brisk to order 20).
+- Order 1 is the slowest box by far (deliberate). Each order after costs more time as orders want more
+  boxes (every three orders) while a box pays the same; an order took 15 minutes around order 5 and 30 by
+  order 16.
+- Waiting on the copier: 25% of the brisk player's time to order 10, falling to 19% by order 20; the relaxed
+  player waited 7%, so the player, not the copier, sets the pace once there are two decks.
+- Money: the cash stayed between about $100 and $850 all the way. Masters at the $400 cap came every 35
+  minutes or so from order 14; from order 13 to 20 (3.5 hours) it bought two upgrades (Faster copier III,
+  Fourth copy deck) and six masters ($2,400). The back room ($1,200) and the operator ($1,500) were not
+  reached by order 20.
+- Upgrades bought, brisk: second deck (after order 1), faster copier I (2), rewinder (4), sleeve folder (5),
+  faster copier II (6), third deck (8), box folder (9), rewinder 2 (10), packer (13), faster copier III (17),
+  fourth deck (19).
+
+**By hand in the browser** (the current build, keyboard only, one full tape from master to box, then the
+catalogue at order 5's cash): the facing line explains every station ("Master's shelf: the master, 40 copies
+left in it.", "Copy deck: empty. Clean for 23 more."); refusals say what to do ("The master is still
+rewinding."); the catalogue shows prices, locked items as "after N orders", and a one-line blurb ("A box pays
+$125, not $100."). Notes:
+- Wording: "Sleeve table: 1 sleeves ready, 0 sleeved copies." (plural with 1).
+- The box table's facing line sits across the table's bottom edge, a little hard to read.
+- The cleaning tapes' shelf stands in the south walkway, so the walk from the box side to the order desk goes
+  round it (on purpose: the only free wall cell, December 12, 2026).
+- The first screen shows the copier; nothing says to start at the master's shelf, but the title's
+  "Copy the master. Rewind. ..." and the facing lines get a player there.
